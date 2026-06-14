@@ -1,0 +1,10 @@
+{
+  "rag": {
+    "embedding_model": "all-MiniLM-L6-v2",
+    "faiss_index_type": "IndexFlatIP",
+    "chunk_size": 500,
+    "top_k": 3,
+    "cache_size": 10000,
+    "vector_store_path": "./data/vector_store"
+  }
+}

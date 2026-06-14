@@ -1,0 +1,48 @@
+"""声速测量实验上位机 - 启动入口"""
+
+import os
+import sys
+
+# ═══ 必须在所有其他导入之前设置 ═══
+# 确保 BLAS/OpenMP 线程数限制在任何库初始化之前生效
+# Windows 上 daemon 线程 + PyTorch/FAISS 跨线程使用会导致卡死/闪退
+os.environ['HF_HUB_OFFLINE'] = '1'
+os.environ['HF_HOME'] = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'huggingface_cache')
+os.environ['TRANSFORMERS_OFFLINE'] = '1'
+os.environ['HF_DATASETS_OFFLINE'] = '1'
+os.environ['HF_HUB_DISABLE_PROGRESS_BARS'] = '1'
+os.environ['HF_HUB_DISABLE_TELEMETRY'] = '1'
+os.environ['HF_HUB_DISABLE_SYMLINKS_WARNING'] = '1'
+os.environ['HF_HUB_DISABLE_FILE_LOCKING'] = '1'
+os.environ['HF_HUB_DISABLE_IMPLICIT_TOKEN'] = '1'
+os.environ['CUDA_VISIBLE_DEVICES'] = ''
+os.environ['TOKENIZERS_PARALLELISM'] = 'false'
+os.environ['OMP_NUM_THREADS'] = '1'
+os.environ['MKL_NUM_THREADS'] = '1'
+os.environ['OPENBLAS_NUM_THREADS'] = '1'
+
+print("[run.py] 环境变量已设置", file=sys.stderr, flush=True)
+
+from PyQt5.QtWidgets import QApplication
+from PyQt5.QtCore import Qt
+from PyQt5.QtGui import QFont
+from core.login_dialog import LoginDialog
+from core.theme import THEME
+
+if __name__ == "__main__":
+    QApplication.setAttribute(Qt.AA_EnableHighDpiScaling, True)
+    QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps, True)
+
+    app = QApplication(sys.argv)
+    app.setFont(QFont("Microsoft YaHei", 10))
+    app.setStyleSheet(THEME)
+
+    # 先显示登录界面
+    login = LoginDialog()
+    if login.exec_() == LoginDialog.Accepted:
+        from core.main_window import PreviewWindow
+        window = PreviewWindow()
+        window.show()
+        sys.exit(app.exec_())
+    else:
+        sys.exit(0)

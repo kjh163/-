@@ -1,0 +1,438 @@
+{
+  "version": "1.0.0",
+  "project": {
+    "name": "声速测量实验上位机",
+    "languages": [
+      "python"
+    ],
+    "frameworks": [
+      "PyQt5",
+      "numpy",
+      "scipy",
+      "matplotlib"
+    ],
+    "description": "基于PyQt5的声速测量实验上位机软件，包含串口通信、AI分析、拟合分析和波形可视化功能",
+    "analyzedAt": "2026-05-28T18:24:58.399811",
+    "gitCommitHash": "N/A (not a git repo)"
+  },
+  "nodes": [
+    {
+      "id": "file:ai_thread.py",
+      "type": "file",
+      "name": "AI 线程模块",
+      "filePath": "ai_thread.py",
+      "summary": "集成百度千帆 Qwen3-VL 模型的 AI 线程模块，提供流式对话和操作计划生成功能",
+      "tags": [
+        "ai",
+        "llm",
+        "threading",
+        "api"
+      ],
+      "complexity": "moderate",
+      "languageNotes": "使用 OpenAI 兼容接口调用百度千帆 Qwen3-VL 模型"
+    },
+    {
+      "id": "class:ai_thread.py:AIThread",
+      "type": "class",
+      "name": "AIThread",
+      "filePath": "ai_thread.py",
+      "summary": "AI 线程类，封装了与百度千帆 Qwen3-VL 模型的交互逻辑，支持流式输出和操作计划生成",
+      "tags": [
+        "ai",
+        "llm",
+        "threading"
+      ],
+      "complexity": "moderate"
+    },
+    {
+      "id": "function:ai_thread.py:AIThread.send_message",
+      "type": "function",
+      "name": "send_message",
+      "filePath": "ai_thread.py",
+      "summary": "发送消息到 AI 模型，支持文本和图片输入，使用流式输出",
+      "tags": [
+        "ai",
+        "api",
+        "streaming"
+      ],
+      "complexity": "moderate"
+    },
+    {
+      "id": "function:ai_thread.py:AIThread.generate_plan",
+      "type": "function",
+      "name": "generate_plan",
+      "filePath": "ai_thread.py",
+      "summary": "根据用户指令生成操作计划，返回 JSON 格式的步骤序列",
+      "tags": [
+        "ai",
+        "planning",
+        "json"
+      ],
+      "complexity": "moderate"
+    },
+    {
+      "id": "file:fitting_thread.py",
+      "type": "file",
+      "name": "拟合线程模块",
+      "filePath": "fitting_thread.py",
+      "summary": "实现 FFT 基频检测、多谐波最小二乘拟合、自动计算周期/极值/误差的拟合分析模块",
+      "tags": [
+        "signal-processing",
+        "fitting",
+        "fft",
+        "threading"
+      ],
+      "complexity": "moderate",
+      "languageNotes": "使用 numpy 和 scipy 进行信号处理和数值拟合"
+    },
+    {
+      "id": "class:fitting_thread.py:FittingThread",
+      "type": "class",
+      "name": "FittingThread",
+      "filePath": "fitting_thread.py",
+      "summary": "拟合线程类，提供 FFT 基频检测和多谐波最小二乘拟合功能",
+      "tags": [
+        "signal-processing",
+        "fitting",
+        "threading"
+      ],
+      "complexity": "moderate"
+    },
+    {
+      "id": "function:fitting_thread.py:FittingThread.fit_data",
+      "type": "function",
+      "name": "fit_data",
+      "filePath": "fitting_thread.py",
+      "summary": "执行拟合计算，包括 FFT 基频检测、多谐波拟合、极值计算和误差分析",
+      "tags": [
+        "fitting",
+        "analysis"
+      ],
+      "complexity": "moderate"
+    },
+    {
+      "id": "function:fitting_thread.py:FittingThread._fft_fundamental",
+      "type": "function",
+      "name": "_fft_fundamental",
+      "filePath": "fitting_thread.py",
+      "summary": "FFT 基频检测，从距离-声压数据中提取主频和周期",
+      "tags": [
+        "fft",
+        "signal-processing"
+      ],
+      "complexity": "moderate"
+    },
+    {
+      "id": "function:fitting_thread.py:FittingThread._harmonic_fit",
+      "type": "function",
+      "name": "_harmonic_fit",
+      "filePath": "fitting_thread.py",
+      "summary": "多谐波最小二乘拟合，使用 3 阶谐波模型拟合数据",
+      "tags": [
+        "fitting",
+        "least-squares"
+      ],
+      "complexity": "moderate"
+    },
+    {
+      "id": "file:fu.py",
+      "type": "file",
+      "name": "主窗口模块",
+      "filePath": "fu.py",
+      "summary": "基于 PyQt5 的声速测量实验上位机主窗口，包含 UI 布局、波形绘制、数据管理、AI 聊天等所有核心功能",
+      "tags": [
+        "pyqt5",
+        "ui",
+        "main-window"
+      ],
+      "complexity": "complex",
+      "languageNotes": "使用 PyQt5 构建 GUI，matplotlib 绘制波形图"
+    },
+    {
+      "id": "class:fu.py:PreviewWindow",
+      "type": "class",
+      "name": "PreviewWindow",
+      "filePath": "fu.py",
+      "summary": "主窗口类，继承自 QMainWindow，包含完整的 UI 布局和业务逻辑",
+      "tags": [
+        "pyqt5",
+        "ui",
+        "main-window"
+      ],
+      "complexity": "complex"
+    },
+    {
+      "id": "function:fu.py:PreviewWindow._create_realtime_panel",
+      "type": "function",
+      "name": "_create_realtime_panel",
+      "filePath": "fu.py",
+      "summary": "创建实时数据面板，显示距离、声压、数据点、采样率等信息",
+      "tags": [
+        "ui",
+        "layout"
+      ],
+      "complexity": "moderate"
+    },
+    {
+      "id": "function:fu.py:PreviewWindow._update_chart",
+      "type": "function",
+      "name": "_update_chart",
+      "filePath": "fu.py",
+      "summary": "更新波形图，绘制原始数据散点和拟合曲线",
+      "tags": [
+        "chart",
+        "matplotlib"
+      ],
+      "complexity": "moderate"
+    },
+    {
+      "id": "function:fu.py:PreviewWindow._run_fitting",
+      "type": "function",
+      "name": "_run_fitting",
+      "filePath": "fu.py",
+      "summary": "执行拟合分析，调用 FittingThread 进行数据拟合",
+      "tags": [
+        "fitting",
+        "analysis"
+      ],
+      "complexity": "moderate"
+    },
+    {
+      "id": "function:fu.py:PreviewWindow._predict_at_distance",
+      "type": "function",
+      "name": "_predict_at_distance",
+      "filePath": "fu.py",
+      "summary": "预测指定距离的声压值，支持模型预测和拟合参数预测",
+      "tags": [
+        "prediction",
+        "analysis"
+      ],
+      "complexity": "moderate"
+    },
+    {
+      "id": "function:fu.py:PreviewWindow._load_model",
+      "type": "function",
+      "name": "_load_model",
+      "filePath": "fu.py",
+      "summary": "加载训练好的机器学习模型（.joblib 文件）",
+      "tags": [
+        "model",
+        "loading"
+      ],
+      "complexity": "simple"
+    },
+    {
+      "id": "file:run.py",
+      "type": "file",
+      "name": "启动入口",
+      "filePath": "run.py",
+      "summary": "应用程序启动入口，调用 fu.main() 启动主窗口",
+      "tags": [
+        "entry-point"
+      ],
+      "complexity": "simple"
+    }
+  ],
+  "edges": [
+    {
+      "source": "file:run.py",
+      "target": "file:fu.py",
+      "type": "imports",
+      "weight": 0.7,
+      "label": "imports fu",
+      "direction": "forward"
+    },
+    {
+      "source": "file:fu.py",
+      "target": "file:ai_thread.py",
+      "type": "imports",
+      "weight": 0.7,
+      "label": "imports AIThread",
+      "direction": "forward"
+    },
+    {
+      "source": "file:fu.py",
+      "target": "file:fitting_thread.py",
+      "type": "imports",
+      "weight": 0.7,
+      "label": "imports FittingThread",
+      "direction": "forward"
+    },
+    {
+      "source": "file:fu.py",
+      "target": "class:fu.py:PreviewWindow",
+      "type": "contains",
+      "weight": 1.0,
+      "direction": "forward"
+    },
+    {
+      "source": "class:fu.py:PreviewWindow",
+      "target": "function:fu.py:PreviewWindow._create_realtime_panel",
+      "type": "contains",
+      "weight": 1.0,
+      "direction": "forward"
+    },
+    {
+      "source": "class:fu.py:PreviewWindow",
+      "target": "function:fu.py:PreviewWindow._update_chart",
+      "type": "contains",
+      "weight": 1.0,
+      "direction": "forward"
+    },
+    {
+      "source": "class:fu.py:PreviewWindow",
+      "target": "function:fu.py:PreviewWindow._run_fitting",
+      "type": "contains",
+      "weight": 1.0,
+      "direction": "forward"
+    },
+    {
+      "source": "class:fu.py:PreviewWindow",
+      "target": "function:fu.py:PreviewWindow._predict_at_distance",
+      "type": "contains",
+      "weight": 1.0,
+      "direction": "forward"
+    },
+    {
+      "source": "class:fu.py:PreviewWindow",
+      "target": "function:fu.py:PreviewWindow._load_model",
+      "type": "contains",
+      "weight": 1.0,
+      "direction": "forward"
+    },
+    {
+      "source": "file:ai_thread.py",
+      "target": "class:ai_thread.py:AIThread",
+      "type": "contains",
+      "weight": 1.0,
+      "direction": "forward"
+    },
+    {
+      "source": "class:ai_thread.py:AIThread",
+      "target": "function:ai_thread.py:AIThread.send_message",
+      "type": "contains",
+      "weight": 1.0,
+      "direction": "forward"
+    },
+    {
+      "source": "class:ai_thread.py:AIThread",
+      "target": "function:ai_thread.py:AIThread.generate_plan",
+      "type": "contains",
+      "weight": 1.0,
+      "direction": "forward"
+    },
+    {
+      "source": "file:fitting_thread.py",
+      "target": "class:fitting_thread.py:FittingThread",
+      "type": "contains",
+      "weight": 1.0,
+      "direction": "forward"
+    },
+    {
+      "source": "class:fitting_thread.py:FittingThread",
+      "target": "function:fitting_thread.py:FittingThread.fit_data",
+      "type": "contains",
+      "weight": 1.0,
+      "direction": "forward"
+    },
+    {
+      "source": "class:fitting_thread.py:FittingThread",
+      "target": "function:fitting_thread.py:FittingThread._fft_fundamental",
+      "type": "contains",
+      "weight": 1.0,
+      "direction": "forward"
+    },
+    {
+      "source": "class:fitting_thread.py:FittingThread",
+      "target": "function:fitting_thread.py:FittingThread._harmonic_fit",
+      "type": "contains",
+      "weight": 1.0,
+      "direction": "forward"
+    },
+    {
+      "source": "function:fu.py:PreviewWindow._run_fitting",
+      "target": "class:fitting_thread.py:FittingThread",
+      "type": "calls",
+      "weight": 0.8,
+      "label": "uses FittingThread",
+      "direction": "forward"
+    },
+    {
+      "source": "function:fu.py:PreviewWindow._run_fitting",
+      "target": "function:fitting_thread.py:FittingThread.fit_data",
+      "type": "calls",
+      "weight": 0.8,
+      "label": "calls fit_data",
+      "direction": "forward"
+    },
+    {
+      "source": "function:fu.py:PreviewWindow._update_chart",
+      "target": "function:fu.py:PreviewWindow._run_fitting",
+      "type": "related",
+      "weight": 0.5,
+      "label": "displays fitting results",
+      "direction": "forward"
+    }
+  ],
+  "layers": [
+    {
+      "id": "layer:core-modules",
+      "name": "核心模块",
+      "description": "应用程序的核心功能模块，包括 AI 线程和拟合线程",
+      "nodeIds": [
+        "file:ai_thread.py",
+        "file:fitting_thread.py"
+      ]
+    },
+    {
+      "id": "layer:ui",
+      "name": "用户界面",
+      "description": "基于 PyQt5 的图形用户界面，包括主窗口和各种面板",
+      "nodeIds": [
+        "file:fu.py"
+      ]
+    },
+    {
+      "id": "layer:entry-point",
+      "name": "入口点",
+      "description": "应用程序启动入口",
+      "nodeIds": [
+        "file:run.py"
+      ]
+    }
+  ],
+  "tour": [
+    {
+      "order": 1,
+      "title": "应用程序入口",
+      "description": "从 run.py 开始，这是应用程序的启动入口，调用 fu.main() 启动主窗口。",
+      "nodeIds": [
+        "file:run.py"
+      ]
+    },
+    {
+      "order": 2,
+      "title": "主窗口模块",
+      "description": "fu.py 是应用程序的核心，包含完整的 UI 布局和业务逻辑。PreviewWindow 类继承自 QMainWindow，集成了串口通信、波形绘制、数据管理、AI 聊天等所有功能。",
+      "nodeIds": [
+        "file:fu.py"
+      ]
+    },
+    {
+      "order": 3,
+      "title": "AI 分析助手",
+      "description": "ai_thread.py 提供 AI 分析功能，集成百度千帆 Qwen3-VL 模型，支持流式对话和操作计划生成。AIThread 类封装了与 AI 模型的交互逻辑。",
+      "nodeIds": [
+        "file:ai_thread.py"
+      ]
+    },
+    {
+      "order": 4,
+      "title": "拟合分析模块",
+      "description": "fitting_thread.py 实现信号处理和数据分析功能，包括 FFT 基频检测、多谐波最小二乘拟合、自动计算周期/极值/误差。FittingThread 类提供线程安全的拟合计算。",
+      "nodeIds": [
+        "file:fitting_thread.py"
+      ]
+    }
+  ]
+}

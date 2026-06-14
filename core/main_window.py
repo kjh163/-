@@ -1,0 +1,1611 @@
+"""
+声速测量实验上位机 - 高级配色预览
+基于 main_window.py 的完整功能布局
+"""
+
+import sys
+import os
+import json
+import threading
+import numpy as np
+from PyQt5.QtWidgets import (
+    QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
+    QGridLayout, QSplitter, QGroupBox, QLabel, QPushButton, QComboBox,
+    QScrollArea, QTextEdit, QLineEdit, QTableWidget, QTableWidgetItem, QHeaderView,
+    QFrame, QSpinBox, QAbstractSpinBox
+)
+from PyQt5.QtCore import Qt, QSize, pyqtSignal, QTimer
+from PyQt5.QtGui import QFont, QTextCursor
+from matplotlib.backends.backend_qt5agg import FigureCanvasQTAgg as FigureCanvas
+from matplotlib.figure import Figure
+import matplotlib.pyplot as plt
+
+from .ai_thread import AIThread
+from .fitting_thread import FittingThread
+from .serial_protocol import SerialProtocol
+from waveform_model.manager import WaveformModelManager
+from waveform_model.ui import WaveformModelUI
+from .theme import THEME, btn_style, card_qss, lbl_qss, val_qss
+from experiment_report.ui import ExperimentReportDialog
+
+
+
+class PreviewWindow(QMainWindow):
+    """完整功能预览窗口"""
+
+    # AI 信号
+    ai_token_received = pyqtSignal(str)
+    ai_complete = pyqtSignal(str)
+    ai_error = pyqtSignal(str)
+    plan_generated = pyqtSignal(str)
+
+    # 拟合信号
+    fit_complete = pyqtSignal(dict)
+    fit_error = pyqtSignal(str)
+
+    # 串口信号 (voice_db: dB精度0.01, time_s: 秒精度0.01)
+    serial_data_received = pyqtSignal(float, float)
+    serial_error = pyqtSignal(str)
+
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("声速测量实验上位机")
+        self.setMinimumSize(QSize(780, 620))
+        self.resize(800, 660)
+
+        # 居中显示
+        screen = QApplication.primaryScreen().availableGeometry()
+        self.move((screen.width() - self.width()) // 2,
+                   (screen.height() - self.height()) // 2)
+
+        # AI 线程
+        self.ai_thread = AIThread()
+        self.ai_thread.on_token = self._on_ai_token
+        self.ai_thread.on_complete = self._on_ai_complete
+        self.ai_thread.on_error = self._on_ai_error
+        self.ai_thread.on_plan_generated = self._on_plan_generated
+
+        # 拟合线程
+        self.fitting_thread = FittingThread()
+        self.fitting_thread.on_fit_complete = self._on_fit_complete
+        self.fitting_thread.on_error = self._on_fit_error
+
+        # 串口协议
+        self.serial_protocol = SerialProtocol()
+        self.serial_protocol.on_data_received = self._on_serial_data
+        self.serial_protocol.on_error = self._on_serial_error
+
+        # 连接信号
+        self.ai_token_received.connect(self._handle_ai_token)
+        self.ai_complete.connect(self._handle_ai_complete)
+        self.ai_error.connect(self._handle_ai_error)
+        self.plan_generated.connect(self._handle_plan_generated)
+        self.fit_complete.connect(self._handle_fit_complete)
+        self.fit_error.connect(self._handle_fit_error)
+        self.serial_data_received.connect(self._handle_serial_data)
+        self.serial_error.connect(self._handle_serial_error)
+
+        # 当前 AI 响应
+        self.current_ai_response = ""
+        self.current_plan = None
+
+        # 计划执行状态
+        self._plan_steps = []
+        self._plan_step_index = 0
+        self._plan_timer = None
+
+        # 数据存储
+        self.distance_data = []
+        self.voice_data = []
+        self.time_data = []
+
+        # 拟合结果
+        self.fit_result = None
+        self.fit_curve_data = None
+        self.fit_curves = []  # 存储多次拟合: [{freq, curve, color, result}]
+
+        # 测量状态
+        self.is_measuring = False
+        self._dir_value = 1  # 0=后退, 1=前进，与方向按钮同步
+        self._last_voice_db = None  # 上一次声压值，用于合并相同声压的点
+        self._initializing = True  # UI 初始化期间，跳过自动连接
+
+
+        # 下位机响应跟踪
+        self._waiting_response = False
+        self._response_timer = QTimer(self)
+        self._response_timer.setSingleShot(True)
+        self._response_timer.timeout.connect(self._on_response_timeout)
+
+        # 实时图表更新定时器
+        self._chart_update_timer = QTimer(self)
+        self._chart_update_timer.timeout.connect(self._draw_chart)
+        self._chart_update_interval = 100  # 100ms 更新一次
+
+        # 定时急停
+        self._auto_estop_timer = QTimer(self)
+        self._auto_estop_timer.timeout.connect(self._auto_estop_tick)
+        self._auto_estop_remaining = 0
+
+        # 端口自动刷新定时器（未连接时每 2 秒扫描）
+        self._port_refresh_timer = QTimer(self)
+        self._port_refresh_timer.timeout.connect(self._auto_refresh_ports)
+        self._port_refresh_timer.setInterval(2000)
+
+        # 防止程序化更新端口列表时触发 currentTextChanged
+        self._updating_ports = False
+
+        # 图表增量更新缓存
+        self._chart_scatter_obj = None
+        self._chart_line_obj = None
+
+        main_widget = QWidget()
+        self.setCentralWidget(main_widget)
+        main_layout = QVBoxLayout(main_widget)
+        main_layout.setContentsMargins(4, 4, 4, 4)
+        main_layout.setSpacing(2)
+
+        # ═══ 顶部状态栏 ═══
+        main_layout.addWidget(self._create_status_bar())
+
+        # ═══ 中部 ═══
+        middle = QSplitter(Qt.Horizontal)
+        middle.setHandleWidth(2)
+        middle.addWidget(self._create_chart_panel())
+        middle.addWidget(self._create_realtime_panel())
+        middle.setSizes([540, 210])
+        main_layout.addWidget(middle, stretch=1)
+
+        # ═══ 底部 ═══
+        bottom = QSplitter(Qt.Horizontal)
+        bottom.setHandleWidth(2)
+        bottom.addWidget(self._create_control_panel())
+        bottom.addWidget(self._create_data_panel())
+        bottom.addWidget(self._create_ai_panel())
+        bottom.setSizes([160, 360, 320])
+        main_layout.addWidget(bottom, stretch=4)
+
+        # 配置文件路径
+        self._config_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "config", "app.json")
+
+        # 初始化串口（必须在 UI 创建之后）
+        self._init_serial()
+
+        # 加载保存的配置（修正值）
+        self._load_config()
+
+        self._initializing = False  # UI 初始化完成，之后端口变化才触发连接
+
+    def _create_status_bar(self) -> QWidget:
+        """顶部状态栏"""
+        frame = QFrame()
+        frame.setStyleSheet("QFrame { background-color: #22262e; border: 1px solid #2d323a; border-radius: 4px; }")
+        layout = QHBoxLayout(frame)
+        layout.setContentsMargins(10, 6, 10, 6)
+        layout.setSpacing(12)
+
+        # 端口
+        port_lbl = QLabel("端口")
+        layout.addWidget(port_lbl)
+
+        self.port_combo = QComboBox()
+        self.port_combo.addItems(["COM3", "COM6", "COM9", "COM10"])
+        self.port_combo.setCurrentText("COM9")
+        self.port_combo.setFixedWidth(90)
+        self.port_combo.currentTextChanged.connect(self._on_port_changed)
+        layout.addWidget(self.port_combo)
+
+        # 波特率
+        baud_lbl = QLabel("波特率")
+        layout.addWidget(baud_lbl)
+
+        self.baud_combo = QComboBox()
+        self.baud_combo.addItems(["9600", "19200", "38400", "57600", "115200"])
+        self.baud_combo.setCurrentText("115200")
+        self.baud_combo.setFixedWidth(85)
+        self.baud_combo.currentTextChanged.connect(self._on_baud_changed)
+        layout.addWidget(self.baud_combo)
+
+        # 连接/断开按钮
+        self.connect_btn = QPushButton("重新连接")
+        self.connect_btn.setObjectName("connect_btn")
+        self.connect_btn.setFixedWidth(76)
+        self.connect_btn.clicked.connect(self._toggle_connection)
+        layout.addWidget(self.connect_btn)
+
+        # 状态
+        self.status_label = QLabel("● 未连接")
+        self.status_label.setStyleSheet("color: #80868e;")
+        layout.addWidget(self.status_label)
+
+        layout.addStretch()
+
+        # 修正值
+        corr_lbl = QLabel("修正值")
+        layout.addWidget(corr_lbl)
+
+        self.corr_input = QLineEdit("0.008")
+        self.corr_input.setFixedWidth(80)
+        self.corr_input.setAlignment(Qt.AlignCenter)
+        self.corr_input.editingFinished.connect(self._on_correction_changed)
+        layout.addWidget(self.corr_input)
+
+        # 按钮
+        clear_btn = QPushButton("清空缓冲")
+        clear_btn.setFixedWidth(80)
+        clear_btn.clicked.connect(self._clear_buffer)
+        layout.addWidget(clear_btn)
+
+        # 实验报告按钮（右上角）
+        report_btn = QPushButton("实验报告")
+        report_btn.setFixedWidth(72)
+        report_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #3d3520;
+                border: 1px solid #e8b44a;
+                color: #e8b44a;
+                font-weight: bold;
+                font-size: 11px;
+                padding: 2px 8px;
+            }
+            QPushButton:hover { background-color: #4d4530; }
+        """)
+        report_btn.clicked.connect(self._open_report)
+        layout.addWidget(report_btn)
+
+        return frame
+
+    def _create_chart_panel(self) -> QGroupBox:
+        """波形图"""
+        group = QGroupBox("实时波形")
+        layout = QVBoxLayout(group)
+        layout.setContentsMargins(6, 6, 6, 6)
+
+        plt.rcParams['font.sans-serif'] = ['SimHei', 'Microsoft YaHei']
+        plt.rcParams['axes.unicode_minus'] = False
+
+        self.figure = Figure(figsize=(5, 3), dpi=100, facecolor='#1a1d23')
+        self.canvas = FigureCanvas(self.figure)
+        self.canvas.setStyleSheet("background-color: #1a1d23;")
+        layout.addWidget(self.canvas)
+
+        self.ax = self.figure.add_subplot(111, facecolor='#1e2128')
+        self.ax.set_xlabel("距离 (cm)", color='#80868e', fontsize=8,labelpad=0)
+        self.ax.set_ylabel("声压 (dB)", color='#80868e', fontsize=8)
+        self.ax.set_title("声压-距离曲线", color='#c0c5ce', fontsize=8, pad=8)
+        self.ax.tick_params(colors='#5a5f67', labelsize=9)
+        self.ax.grid(True, alpha=0.15, color='#363b44')
+        for spine in self.ax.spines.values():
+            spine.set_color('#2d323a')
+
+        self.figure.tight_layout()
+        self.canvas.draw()
+
+        return group
+
+    def _create_realtime_panel(self) -> QGroupBox:
+        """实时数据"""
+        group = QGroupBox("实时数据")
+        layout = QVBoxLayout(group)
+        layout.setContentsMargins(8, 6, 8, 6)
+        layout.setSpacing(4)
+
+        _card_qss = "QFrame { background-color: #1a1d23; border: 1px solid #2d323a; border-radius: 4px; }"
+        _lbl_qss = "color: #5a5f67; font-size: 9px; border: none; background: transparent;"
+        _val_qss = "color: #e8b44a; font-size: 13px; font-weight: bold; font-family: 'Cascadia Code', monospace; border: none; background: transparent;"
+
+        # 基础数据卡片 - 2列网格布局
+        grid_layout = QGridLayout()
+        grid_layout.setSpacing(4)
+
+        self.realtime_cards = {}
+        cards_data = [("距离", "— cm", 0, 0), ("声压", "— dB", 0, 1),
+                      ("数据点", "0", 1, 0), ("采样率", "10 Hz", 1, 1)]
+
+        for title, value, row, col in cards_data:
+            card = QFrame()
+            card.setStyleSheet(_card_qss)
+            card_layout = QVBoxLayout(card)
+            card_layout.setContentsMargins(6, 4, 6, 4)
+            card_layout.setSpacing(1)
+            lbl = QLabel(title)
+            lbl.setStyleSheet(_lbl_qss)
+            val = QLabel(value)
+            val.setStyleSheet(_val_qss)
+            card_layout.addWidget(lbl)
+            card_layout.addWidget(val)
+            self.realtime_cards[title] = val
+            grid_layout.addWidget(card, row, col)
+
+        layout.addLayout(grid_layout)
+
+        # 拟合结果卡片 - 2列网格布局
+        fit_title = QLabel("拟合结果")
+        fit_title.setStyleSheet("color: #e8b44a; font-size: 10px; font-weight: bold; margin-top: 2px;")
+        layout.addWidget(fit_title)
+
+        fit_grid = QGridLayout()
+        fit_grid.setSpacing(4)
+
+        self.pred_max_frame = QFrame()
+        self.pred_max_frame.setStyleSheet(_card_qss)
+        pred_max_layout = QVBoxLayout(self.pred_max_frame)
+        pred_max_layout.setContentsMargins(6, 4, 6, 4)
+        pred_max_layout.setSpacing(1)
+        pred_max_lbl = QLabel("最大值")
+        pred_max_lbl.setStyleSheet(_lbl_qss)
+        self.pred_max_val = QLabel("— dB")
+        self.pred_max_val.setStyleSheet(_val_qss)
+        pred_max_layout.addWidget(pred_max_lbl)
+        pred_max_layout.addWidget(self.pred_max_val)
+
+        self.pred_min_frame = QFrame()
+        self.pred_min_frame.setStyleSheet(_card_qss)
+        pred_min_layout = QVBoxLayout(self.pred_min_frame)
+        pred_min_layout.setContentsMargins(6, 4, 6, 4)
+        pred_min_layout.setSpacing(1)
+        pred_min_lbl = QLabel("最小值")
+        pred_min_lbl.setStyleSheet(_lbl_qss)
+        self.pred_min_val = QLabel("— dB")
+        self.pred_min_val.setStyleSheet(_val_qss)
+        pred_min_layout.addWidget(pred_min_lbl)
+        pred_min_layout.addWidget(self.pred_min_val)
+
+        self.pred_period_frame = QFrame()
+        self.pred_period_frame.setStyleSheet(_card_qss)
+        pred_period_layout = QVBoxLayout(self.pred_period_frame)
+        pred_period_layout.setContentsMargins(6, 4, 6, 4)
+        pred_period_layout.setSpacing(1)
+        pred_period_lbl = QLabel("周期")
+        pred_period_lbl.setStyleSheet(_lbl_qss)
+        self.pred_period_val = QLabel("— cm")
+        self.pred_period_val.setStyleSheet(_val_qss)
+        pred_period_layout.addWidget(pred_period_lbl)
+        pred_period_layout.addWidget(self.pred_period_val)
+
+        fit_grid.addWidget(self.pred_max_frame, 0, 0)
+        fit_grid.addWidget(self.pred_min_frame, 0, 1)
+        fit_grid.addWidget(self.pred_period_frame, 1, 0, 1, 2)
+
+        layout.addLayout(fit_grid)
+
+        layout.addStretch()
+        return group
+
+    def _make_label(self, text: str) -> QLabel:
+        """创建紧凑标签"""
+        lbl = QLabel(text)
+        lbl.setFixedWidth(25)
+        lbl.setStyleSheet("color: #80868e; font-size: 10px;")
+        return lbl
+
+    def _create_control_panel(self) -> QWidget:
+        """控制面板 - 精简版"""
+        widget = QWidget()
+        layout = QVBoxLayout(widget)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(4)
+
+        # ── 控制面板 ──
+        ctrl_group = QGroupBox("控制面板")
+        ctrl_layout = QVBoxLayout(ctrl_group)
+        ctrl_layout.setContentsMargins(8, 10, 8, 6)
+        ctrl_layout.setSpacing(6)
+
+        # 方向切换按钮（点击翻转）
+        row1 = QHBoxLayout()
+        row1.setSpacing(6)
+
+        self.dir_btn = QPushButton("前进")
+        self.dir_btn.setMinimumHeight(28)
+        self.dir_btn.setFixedWidth(64)
+        self.dir_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #2a5a3a;
+                border: 1px solid #3a7a4a;
+                color: #c0e0c0;
+                font-weight: bold;
+                font-size: 13px;
+                padding: 2px 4px;
+            }
+            QPushButton:hover { background-color: #3a7a4a; }
+        """)
+        self.dir_btn.clicked.connect(self._toggle_direction)
+        row1.addWidget(self.dir_btn)
+
+        spd_lbl = QLabel("速度")
+        spd_lbl.setFixedWidth(28)
+        row1.addWidget(spd_lbl)
+
+        self.speed_input = QSpinBox()
+        self.speed_input.setRange(0, 255)
+        self.speed_input.setValue(128)
+        self.speed_input.setButtonSymbols(QAbstractSpinBox.NoButtons)
+        self.speed_input.setFixedWidth(48)
+        row1.addWidget(self.speed_input)
+
+        ctrl_layout.addLayout(row1)
+
+        # 急停 + 复位
+        row2 = QHBoxLayout()
+        row2.setSpacing(4)
+
+        self.estop_btn = QPushButton("急停")
+        self.estop_btn.setObjectName("estop_btn")
+        self.estop_btn.setMinimumHeight(32)
+        self.estop_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #8b3a3a;
+                border: 1px solid #a04040;
+                color: #e0d0d0;
+                font-weight: bold;
+            }
+            QPushButton:hover { background-color: #a04040; }
+        """)
+        self.estop_btn.clicked.connect(self._send_estop)
+        row2.addWidget(self.estop_btn)
+
+        self.reset_btn = QPushButton("复位")
+        self.reset_btn.setMinimumHeight(32)
+        self.reset_btn.clicked.connect(self._send_reset)
+        row2.addWidget(self.reset_btn)
+
+        ctrl_layout.addLayout(row2)
+
+        # 测量控制
+        row4 = QHBoxLayout()
+        row4.setSpacing(4)
+
+        self.start_measure_btn = QPushButton("开始测量")
+        self.start_measure_btn.setObjectName("start_measure_btn")
+        self.start_measure_btn.setMinimumHeight(30)
+        self.start_measure_btn.clicked.connect(self._start_measurement)
+        row4.addWidget(self.start_measure_btn)
+
+        self.stop_measure_btn = QPushButton("停止测量")
+        self.stop_measure_btn.setObjectName("stop_measure_btn")
+        self.stop_measure_btn.setMinimumHeight(30)
+        self.stop_measure_btn.clicked.connect(self._stop_measurement)
+        row4.addWidget(self.stop_measure_btn)
+
+        ctrl_layout.addLayout(row4)
+
+        # 定时急停
+        row5 = QHBoxLayout()
+        row5.setSpacing(4)
+
+        timer_lbl = QLabel("定时")
+        timer_lbl.setFixedWidth(28)
+        row5.addWidget(timer_lbl)
+
+        self.timer_input = QSpinBox()
+        self.timer_input.setRange(0, 3600)
+        self.timer_input.setValue(0)
+        self.timer_input.setSuffix("s")
+        self.timer_input.setButtonSymbols(QAbstractSpinBox.NoButtons)
+        self.timer_input.setFixedWidth(55)
+        row5.addWidget(self.timer_input)
+
+        self.timer_countdown_label = QLabel("")
+        self.timer_countdown_label.setStyleSheet("color: #e8b44a; font-weight: bold;")
+        row5.addWidget(self.timer_countdown_label)
+
+        ctrl_layout.addLayout(row5)
+
+        layout.addWidget(ctrl_group)
+
+        # ── 日志 ──
+        log_group = QGroupBox("通信日志")
+        log_layout = QVBoxLayout(log_group)
+        log_layout.setContentsMargins(6, 6, 6, 6)
+
+        self.log_text = QTextEdit()
+        self.log_text.setReadOnly(True)
+        self.log_text.setStyleSheet("font-size: 10px; color: #6a6f77;")
+        log_layout.addWidget(self.log_text)
+
+        layout.addWidget(log_group, stretch=1)
+
+        return widget
+
+    def _create_data_panel(self) -> QWidget:
+        """数据表格 + 模型预测"""
+        widget = QWidget()
+        layout = QVBoxLayout(widget)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6)
+
+        # ── 数据表格 ──
+        data_group = QGroupBox("采集数据")
+        data_layout = QVBoxLayout(data_group)
+        data_layout.setContentsMargins(6, 6, 6, 4)
+        data_layout.setSpacing(4)
+
+        self.data_table = QTableWidget()
+        self.data_table.setColumnCount(4)
+        self.data_table.setHorizontalHeaderLabels(["序列", "距离(cm)", "声压(dB)", "时间戳"])
+        self.data_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.data_table.verticalHeader().setVisible(False)
+        self.data_table.setMinimumHeight(100)
+        data_layout.addWidget(self.data_table)
+
+        data_layout.addSpacing(6)
+
+        # 按钮行：均匀铺满
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(6)
+
+        export_btn = QPushButton("导出CSV")
+        export_btn.setFixedHeight(22)
+        export_btn.clicked.connect(self._export_csv)
+        btn_row.addWidget(export_btn)
+        btn_row.addStretch()
+
+        import_btn = QPushButton("导入CSV")
+        import_btn.setFixedHeight(22)
+        import_btn.clicked.connect(self._import_csv)
+        btn_row.addWidget(import_btn)
+        btn_row.addStretch()
+
+        clear_btn = QPushButton("清空数据")
+        clear_btn.setFixedHeight(22)
+        clear_btn.clicked.connect(self._clear_data)
+        btn_row.addWidget(clear_btn)
+
+        data_layout.addLayout(btn_row)
+
+        layout.addWidget(data_group, stretch=3)
+
+        # ── 模型预测 ──
+        model_group = QGroupBox("模型预测")
+        model_layout = QVBoxLayout(model_group)
+        model_layout.setContentsMargins(6, 6, 6, 4)
+        model_layout.setSpacing(3)
+
+        # 频率 + 拟合 + 导入
+        r1 = QHBoxLayout()
+        r1.setSpacing(4)
+        r1.addWidget(self._make_label("频率"))
+
+        self.freq_input = QSpinBox()
+        self.freq_input.setRange(1, 100)
+        self.freq_input.setValue(4)
+        self.freq_input.setSuffix("kHz")
+        self.freq_input.setButtonSymbols(QAbstractSpinBox.NoButtons)
+        self.freq_input.setFixedHeight(22)
+        self.freq_input.setFixedWidth(58)
+        r1.addWidget(self.freq_input)
+
+        fit_btn = QPushButton("拟合波形")
+        fit_btn.setFixedHeight(22)
+        fit_btn.setStyleSheet("font-size: 11px; padding: 2px 8px;")
+        fit_btn.clicked.connect(self._fit_waveform)
+        r1.addWidget(fit_btn)
+        r1.addStretch()
+
+        model_layout.addLayout(r1)
+
+        # 波形模型管理器 + UI
+        self.waveform_model_manager = WaveformModelManager()
+
+        self.waveform_model_ui = WaveformModelUI(self.waveform_model_manager)
+        model_layout.addWidget(self.waveform_model_ui)
+
+        layout.addWidget(model_group)
+
+        return widget
+
+    def _create_ai_panel(self) -> QGroupBox:
+        """AI 助手（RAG 区域限高，展开不影响外部布局）"""
+        group = QGroupBox("AI 分析助手")
+        layout = QVBoxLayout(group)
+        layout.setContentsMargins(8, 6, 8, 6)
+        layout.setSpacing(4)
+
+        # 快捷按钮
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(3)
+
+        analyze_btn = QPushButton("分析波形")
+        analyze_btn.setFixedHeight(22)
+        analyze_btn.setStyleSheet("font-size:11px;")
+        analyze_btn.clicked.connect(self._quick_analyze)
+        btn_row.addWidget(analyze_btn)
+
+        plan_btn = QPushButton("生成计划")
+        plan_btn.setFixedHeight(22)
+        plan_btn.setStyleSheet("font-size:11px;")
+        plan_btn.clicked.connect(self._quick_generate_plan)
+        btn_row.addWidget(plan_btn)
+
+        layout.addLayout(btn_row)
+
+        # RAG管理UI（可折叠，无 stretch，折叠时零留白）
+        from rag.ui import RAGManagerUI
+        self.rag_manager = self.ai_thread.rag_manager
+        self.rag_ui = RAGManagerUI(self.rag_manager)
+        layout.addWidget(self.rag_ui)
+
+        # 聊天显示（RAG 展开时让位，保证至少 80px 可见）
+        self.chat_display = QTextEdit()
+        self.chat_display.setReadOnly(True)
+        self.chat_display.setMinimumHeight(80)
+        self.chat_display.setStyleSheet("font-size: 11px;")
+        layout.addWidget(self.chat_display, stretch=2)
+
+        # 输入 + 发送
+        input_row = QHBoxLayout()
+        input_row.setSpacing(4)
+
+        self.input_field = QLineEdit()
+        self.input_field.setPlaceholderText("输入指令，例如：将速度调为50...")
+        self.input_field.setFixedHeight(24)
+        self.input_field.returnPressed.connect(self._send_message)
+        input_row.addWidget(self.input_field)
+
+        send_btn = QPushButton("发送")
+        send_btn.setFixedWidth(65)
+        send_btn.setFixedHeight(28)
+        send_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #3d3520;
+                border: 1px solid #e8b44a;
+                color: #e8b44a;
+                font-weight: 600;
+            }
+            QPushButton:hover { background-color: #4d4530; }
+        """)
+        send_btn.clicked.connect(self._send_message)
+        input_row.addWidget(send_btn)
+
+        layout.addLayout(input_row)
+
+        # 执行计划
+        self.exec_plan_btn = QPushButton("执行计划")
+        self.exec_plan_btn.setFixedHeight(28)
+        self.exec_plan_btn.setEnabled(False)
+        self.exec_plan_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #1e3a2a;
+                border: 1px solid #3a8a5a;
+                color: #5ac87a;
+                font-weight: 600;
+            }
+            QPushButton:hover { background-color: #2a4a3a; }
+            QPushButton:disabled { background-color: #1e2128; border-color: #2d323a; color: #4a4f57; }
+        """)
+        self.exec_plan_btn.clicked.connect(self._execute_current_plan)
+        layout.addWidget(self.exec_plan_btn)
+
+        return group
+
+    def _send_message(self):
+        """发送消息给 AI"""
+        message = self.input_field.text().strip()
+        if not message:
+            return
+
+        self.chat_display.append(f"[用户] {message}")
+        self.input_field.clear()
+
+        # 构建完整提示
+        full_prompt = message + """
+
+## 重要规则
+
+只有当用户指令属于以下可执行操作时，才生成 [PLAN_JSON]：
+- 调整速度（set_speed）
+- 调整方向（set_direction）
+- 开始测量（start_measurement）
+- 停止测量（stop_measurement）
+- 急停（estop）
+- 复位（reset）
+
+如果用户指令不属于以上操作，直接回复说明，不要生成 [PLAN_JSON]。
+
+当你需要生成计划时，格式如下：
+[PLAN_JSON]{"plan_name":"用中文描述操作","steps":[{"action":"set_speed","params":{"speed":50},"delay":0.5,"description":"设置速度为50"}]}"""
+
+        # 在主线程预计算 RAG 上下文，避免 daemon 线程调用 PyTorch/FAISS 导致卡死/闪退
+        rag_context = ""
+        try:
+            rag_context = self.ai_thread.rag_manager.get_context(message)
+        except Exception:
+            pass
+
+        self.current_ai_response = ""
+        self.ai_thread.send_message(full_prompt, rag_context=rag_context)
+
+    def _quick_analyze(self):
+        """快速分析波形"""
+        self.chat_display.append("[用户] 分析当前波形")
+        self.current_ai_response = ""
+        prompt = "请分析当前的声速测量实验数据，给出操作建议。"
+        rag_context = ""
+        try:
+            rag_context = self.ai_thread.rag_manager.get_context(prompt)
+        except Exception:
+            pass
+        self.ai_thread.send_message(prompt, rag_context=rag_context)
+
+    def _quick_generate_plan(self):
+        """快速生成计划"""
+        self.chat_display.append("[用户] 请生成一个测量声速的操作计划")
+        self.current_ai_response = ""
+        self.ai_thread.generate_plan("请生成一个测量声速的操作计划")
+
+    # ═══ 串口通信方法 ═══
+
+    def _init_serial(self):
+        """初始化串口"""
+        self._refresh_ports()
+        self._port_refresh_timer.start()  # 启动自动刷新（仅未连接时生效）
+
+    def _refresh_ports(self):
+        """刷新串口列表"""
+        self._updating_ports = True
+        self.port_combo.clear()
+        ports = SerialProtocol.list_ports()
+        self.port_combo.addItems(ports)
+        self._updating_ports = False
+        if ports:
+            self._log(f"发现 {len(ports)} 个串口: {', '.join(ports)}")
+        else:
+            self._log("未发现串口设备")
+
+    def _auto_refresh_ports(self):
+        """自动刷新串口列表（仅未连接时，静默更新，不写日志）"""
+        if self.serial_protocol.is_connected:
+            return
+        current_ports = SerialProtocol.list_ports()
+        combo_ports = [self.port_combo.itemText(i) for i in range(self.port_combo.count())]
+        if current_ports != combo_ports:
+            self._updating_ports = True
+            self.port_combo.clear()
+            self.port_combo.addItems(current_ports)
+            self._updating_ports = False
+
+    def _on_port_changed(self, port: str):
+        """端口下拉框改变 → 自动连接（初始化/程序更新期间跳过）"""
+        if self._initializing or self._updating_ports or not port:
+            return
+        self._do_connect(port)
+
+    def _on_baud_changed(self, baud_str: str):
+        """波特率改变 → 如果已连接则重新连接"""
+        if self.serial_protocol.is_connected:
+            self._do_connect(self.port_combo.currentText())
+
+    def _toggle_connection(self):
+        """连接/断开切换按钮"""
+        if self.serial_protocol.is_connected:
+            # 当前已连接 → 断开
+            self._manual_disconnect()
+        else:
+            # 当前未连接 → 重新连接
+            port = self.port_combo.currentText()
+            if not port:
+                self._log("[SERIAL] 无可用端口")
+                return
+            self._do_connect(port)
+
+    def _manual_disconnect(self):
+        """手动断开连接，恢复未连接状态"""
+        self.serial_protocol.disconnect()
+        self.connect_btn.setText("重新连接")
+        self.status_label.setText("● 未连接")
+        self.status_label.setStyleSheet("color: #80868e;")
+        self._log("[SERIAL] 串口已断开")
+        # 重新启用端口搜索（自动刷新 + 点击端口自动连接）
+        self._port_refresh_timer.start()
+        # 如果正在测量，停止测量
+        if self.is_measuring:
+            self._stop_measurement()
+
+    def _do_connect(self, port: str):
+        """执行连接"""
+        # 防止重复连接同一端口
+        if self.serial_protocol.is_connected:
+            current = self.serial_protocol.serial_port.port if self.serial_protocol.serial_port else ""
+            if current == port:
+                return
+            # 端口变化了，先断开
+            self.serial_protocol.disconnect()
+
+        baud = int(self.baud_combo.currentText())
+        if self.serial_protocol.connect(port, baud):
+            self.connect_btn.setText("断开连接")
+            self.status_label.setText(f"● 已连接 {port}")
+            self.status_label.setStyleSheet("color: #5ac87a;")
+            self._log(f"[SERIAL] 连接成功: {port} @ {baud}")
+            self._port_refresh_timer.stop()
+        else:
+            self.connect_btn.setText("重新连接")
+            self.status_label.setText("● 未连接")
+            self.status_label.setStyleSheet("color: #80868e;")
+            self._log(f"[SERIAL] 连接失败: {port}")
+            self._port_refresh_timer.start()
+
+    def _toggle_serial(self):
+        """切换串口连接状态（保留：被断开后的手动连接）"""
+        if self.serial_protocol.is_connected:
+            self._manual_disconnect()
+        else:
+            self._do_connect(self.port_combo.currentText())
+
+    def _clear_buffer(self):
+        """清空缓冲区"""
+        self.serial_protocol.clear_buffer()
+        self._log("缓冲区已清空")
+
+    def _send_control(self, direction: int):
+        """发送控制命令"""
+        try:
+            if not self.serial_protocol.is_connected:
+                self._log("[TX] 控制失败 | 串口未连接")
+                return
+
+            speed = self.speed_input.value()
+            frame = self.serial_protocol.build_tx_frame(dir=direction, speed=speed, estop=0, reset=0)
+            success = self.serial_protocol.send_control(direction, speed)
+            status = "成功" if success else "失败"
+            self._log(f"[TX] 控制命令 {status} | 方向={'前进' if direction else '后退'}, 速度={speed} | {frame.hex(' ').upper()}")
+        except Exception as e:
+            self._log(f"[TX] 控制异常: {str(e)}")
+
+    def _toggle_direction(self):
+        """点击切换方向（仅翻转状态，不下发指令）"""
+        self._dir_value = 1 - self._dir_value  # 0↔1 翻转
+        self._update_dir_btn()
+
+    def _update_dir_btn(self):
+        """更新方向按钮文字和样式"""
+        if self._dir_value == 1:
+            self.dir_btn.setText("前进")
+            self.dir_btn.setStyleSheet("""
+                QPushButton {
+                    background-color: #2a5a3a;
+                    border: 1px solid #3a7a4a;
+                    color: #c0e0c0;
+                    font-weight: bold;
+                    font-size: 13px;
+                    padding: 2px 4px;
+                }
+                QPushButton:hover { background-color: #3a7a4a; }
+            """)
+        else:
+            self.dir_btn.setText("后退")
+            self.dir_btn.setStyleSheet("""
+                QPushButton {
+                    background-color: #5a3a2a;
+                    border: 1px solid #7a4a3a;
+                    color: #e0c0c0;
+                    font-weight: bold;
+                    font-size: 13px;
+                    padding: 2px 4px;
+                }
+                QPushButton:hover { background-color: #7a4a3a; }
+            """)
+
+    def _send_estop(self):
+        """发送急停命令 - 仅发送帧，不改变测量状态"""
+        try:
+            if not self.serial_protocol.is_connected:
+                self._log("[TX] 急停失败 | 串口未连接")
+                return
+
+            # 停止定时急停
+            self._stop_auto_estop_timer()
+
+            frame = self.serial_protocol.build_tx_frame(dir=0, speed=0, estop=0, reset=0)
+            success = self.serial_protocol.send_control(dir=0, speed=0)
+
+            status = "成功" if success else "失败"
+            self._log(f"[TX] 急停命令 {status} | {frame.hex(' ').upper()}")
+        except Exception as e:
+            self._log(f"[TX] 急停异常: {str(e)}")
+
+    def _send_reset(self):
+        """发送复位命令"""
+        try:
+            if not self.serial_protocol.is_connected:
+                self._log("[TX] 复位失败 | 串口未连接")
+                return
+
+            frame = self.serial_protocol.build_tx_frame(dir=0, speed=0, estop=0, reset=1)
+            success = self.serial_protocol.send_reset()
+            status = "成功" if success else "失败"
+            self._log(f"[TX] 复位命令 {status} | {frame.hex(' ').upper()}")
+        except Exception as e:
+            self._log(f"[TX] 复位异常: {str(e)}")
+
+    def _start_measurement(self):
+        """开始测量 - 发送控制命令启动下位机"""
+        direction = self._dir_value
+        speed = self.speed_input.value()
+        frame = self.serial_protocol.build_tx_frame(dir=direction, speed=speed, estop=0, reset=0)
+        success = self.serial_protocol.send_control(direction, speed)
+        self.is_measuring = True
+        self._last_voice_db = None
+        self.start_measure_btn.setEnabled(False)
+        self.stop_measure_btn.setEnabled(True)
+        # 启动实时图表更新
+        self._chart_update_timer.start(self._chart_update_interval)
+        status = "成功" if success else "失败"
+        self._log(f"[TX] 开始测量 {status} | 方向={'前进' if direction else '后退'}, 速度={speed} | {frame.hex(' ').upper()}")
+
+        # 启动定时急停
+        timer_sec = self.timer_input.value()
+        if timer_sec > 0:
+            self._auto_estop_remaining = timer_sec
+            self._auto_estop_timer.start(1000)  # 每秒更新
+            self._update_countdown_label()
+            self._log(f"[SYS] 定时急停已启动 | {timer_sec}秒后自动停止")
+
+    def _stop_measurement(self):
+        """停止测量 - 发送急停帧给下位机"""
+        # 停止定时急停
+        self._stop_auto_estop_timer()
+
+        frame = self.serial_protocol.build_tx_frame(dir=0, speed=0, estop=1, reset=0)
+        success = self.serial_protocol.send_frame(frame)  # 只发 1 次
+        self.is_measuring = False
+        self._last_voice_db = None
+        self.start_measure_btn.setEnabled(True)
+        self.stop_measure_btn.setEnabled(False)
+        # 停止实时图表更新
+        self._chart_update_timer.stop()
+        status = "成功" if success else "失败"
+        self._log(f"[TX] 停止测量 {status} | {frame.hex(' ').upper()}")
+
+    def _auto_estop_tick(self):
+        """定时倒计时 → 到时间停止测量"""
+        self._auto_estop_remaining -= 1
+        self._update_countdown_label()
+
+        if self._auto_estop_remaining <= 0:
+            self._auto_estop_timer.stop()
+            self._log("[SYS] 定时到 - 停止测量")
+            self._stop_measurement()
+
+    def _stop_auto_estop_timer(self):
+        """停止定时急停计时器"""
+        if self._auto_estop_timer.isActive():
+            self._auto_estop_timer.stop()
+            self._auto_estop_remaining = 0
+            self.timer_countdown_label.setText("")
+
+    def _update_countdown_label(self):
+        """更新倒计时显示"""
+        self.timer_countdown_label.setText(f"{self._auto_estop_remaining}s")
+
+    def _on_serial_data(self, voice_db: float, time_s: float):
+        """串口数据接收回调（线程安全）"""
+        self.serial_data_received.emit(voice_db, time_s)
+
+    def _handle_serial_data(self, voice_db: float, time_s: float):
+        """处理接收的串口数据（新协议：声压0.01dB精度，时间0.01s精度）"""
+        if self._waiting_response:
+            self._waiting_response = False
+            self._response_timer.stop()
+            self._log("[RX] 下位机响应正常")
+
+        if self.is_measuring:
+            # 合并相邻声压相同的点
+            if self._last_voice_db is not None and voice_db == self._last_voice_db:
+                return
+            self._last_voice_db = voice_db
+
+            # 距离转换: 时间(秒) × 速度 × 修正值
+            speed = self.speed_input.value()
+            try:
+                correction = float(self.corr_input.text())
+            except ValueError:
+                correction = 0.008
+            dist_cm = time_s * speed * correction
+            self.distance_data.append(dist_cm)
+            self.voice_data.append(voice_db)
+            self.time_data.append(time_s)
+            self._log(f"[RX] 数据 | 距离={dist_cm:.2f}cm, 声压={voice_db:.2f}dB, 时间={time_s:.2f}s")
+
+            # 更新表格
+            row = self.data_table.rowCount()
+            self.data_table.insertRow(row)
+            self.data_table.setItem(row, 0, QTableWidgetItem(str(row + 1)))
+            self.data_table.setItem(row, 1, QTableWidgetItem(f"{dist_cm:.2f}"))
+            self.data_table.setItem(row, 2, QTableWidgetItem(f"{voice_db:.2f}"))
+            self.data_table.setItem(row, 3, QTableWidgetItem(f"{time_s:.2f}"))
+            self.data_table.scrollToBottom()
+
+            # 更新实时数据卡片
+            self.realtime_cards["距离"].setText(f"{dist_cm:.2f} cm")
+            self.realtime_cards["声压"].setText(f"{voice_db:.2f} dB")
+            self.realtime_cards["数据点"].setText(str(len(self.distance_data)))
+        else:
+            speed = self.speed_input.value()
+            try:
+                correction = float(self.corr_input.text())
+            except ValueError:
+                correction = 0.008
+            dist_cm = time_s * speed * correction
+            self._log(f"[RX] 下位机仍在发送 | 距离={dist_cm:.2f}cm (测量已暂停，数据未记录)")
+
+    def _on_serial_error(self, error: str):
+        """串口错误回调（线程安全）"""
+        self.serial_error.emit(error)
+
+    def _handle_serial_error(self, error: str):
+        """处理串口错误 - 检测自发断开"""
+        self._log(f"[错误] {error}")
+        # 检测串口自发断开（读取错误通常意味着设备断开）
+        if self.serial_protocol.is_connected:
+            # 尝试检查串口是否仍然可用
+            try:
+                if self.serial_protocol.serial_port and self.serial_protocol.serial_port.is_open:
+                    _ = self.serial_protocol.serial_port.in_waiting
+                else:
+                    raise Exception("port closed")
+            except Exception:
+                # 串口确实断开了
+                self._on_spontaneous_disconnect()
+
+    def _on_spontaneous_disconnect(self):
+        """串口自发断开时的处理"""
+        self.serial_protocol.is_connected = False
+        self.connect_btn.setText("重新连接")
+        self.status_label.setText("● 未连接")
+        self.status_label.setStyleSheet("color: #80868e;")
+        self._log("[SERIAL] 检测到串口自发断开")
+        self._port_refresh_timer.start()
+        # 如果正在测量，停止测量
+        if self.is_measuring:
+            self._stop_measurement()
+
+    def _start_response_wait(self):
+        """开始等待下位机响应"""
+        self._waiting_response = True
+        self._response_timer.start(1000)  # 1秒超时
+
+    def _on_response_timeout(self):
+        """下位机响应超时（不打印日志，下位机不回传确认）"""
+        self._waiting_response = False
+
+    def _log(self, message: str):
+        """添加日志"""
+        from datetime import datetime
+        timestamp = datetime.now().strftime("%H:%M:%S")
+        self.log_text.append(f"[{timestamp}] {message}")
+
+    # ═══ 配置持久化 ═══
+
+    def _load_config(self):
+        """从 config/app.json 加载保存的配置"""
+        try:
+            if os.path.exists(self._config_path):
+                with open(self._config_path, 'r', encoding='utf-8') as f:
+                    config = json.load(f)
+                correction = config.get("correction", "0.008")
+                self.corr_input.setText(str(correction))
+                self._log(f"[配置] 已加载修正值: {correction}")
+        except Exception:
+            pass  # 加载失败使用默认值
+
+    def _save_config(self):
+        """保存配置到 config/app.json"""
+        try:
+            config = {
+                "correction": self.corr_input.text()
+            }
+            os.makedirs(os.path.dirname(self._config_path), exist_ok=True)
+            with open(self._config_path, 'w', encoding='utf-8') as f:
+                json.dump(config, f, indent=2)
+        except Exception:
+            pass
+
+    def _on_correction_changed(self):
+        """修正值输入框编辑完成时保存"""
+        self._save_config()
+        self._log(f"[配置] 修正值已更新: {self.corr_input.text()}")
+
+    # ═══ AI 回调 ═══
+
+    def _on_ai_token(self, token: str):
+        """AI 令牌回调（线程安全）"""
+        self.ai_token_received.emit(token)
+
+    def _handle_ai_token(self, token: str):
+        """处理 AI 令牌 - 流式显示"""
+        self.current_ai_response += token
+        cursor = self.chat_display.textCursor()
+        cursor.movePosition(QTextCursor.End)
+        cursor.insertText(token)
+        self.chat_display.setTextCursor(cursor)
+        self.chat_display.verticalScrollBar().setValue(
+            self.chat_display.verticalScrollBar().maximum()
+        )
+
+    def _on_ai_complete(self, response: str):
+        """AI 完成回调"""
+        self.ai_complete.emit(response)
+
+    def _handle_ai_complete(self, response: str):
+        """处理 AI 完成 - 清理显示并自动执行计划"""
+        # 从显示中移除 [PLAN_JSON] 及其后面的所有内容
+        text = self.chat_display.toPlainText()
+        if "[PLAN_JSON]" in text:
+            clean_text = text.split("[PLAN_JSON]")[0].rstrip()
+            self.chat_display.setPlainText(clean_text)
+
+        if "[PLAN_JSON]" in response:
+            try:
+                plan_part = response.split("[PLAN_JSON]")[1].strip()
+
+                # 通过计算大括号匹配来提取完整 JSON
+                if plan_part.startswith('{'):
+                    brace_count = 0
+                    end_pos = 0
+                    for i, char in enumerate(plan_part):
+                        if char == '{':
+                            brace_count += 1
+                        elif char == '}':
+                            brace_count -= 1
+                            if brace_count == 0:
+                                end_pos = i + 1
+                                break
+
+                    if end_pos > 0:
+                        plan_str = plan_part[:end_pos]
+                        plan = json.loads(plan_str)
+                        self.current_plan = plan
+
+                        plan_name = plan.get('plan_name', '操作')
+                        self.chat_display.append(f"\n\n[系统] 正在执行: {plan_name}")
+
+                        # 自动执行计划
+                        self._execute_plan_from_chat(plan)
+                    else:
+                        self.chat_display.append("\n[系统] JSON 格式不完整")
+                else:
+                    self.chat_display.append("\n[系统] 未找到有效的计划 JSON")
+            except (json.JSONDecodeError, IndexError) as e:
+                self.chat_display.append(f"\n[系统] 计划解析失败: {str(e)}")
+        else:
+            self.chat_display.append("")
+
+    def _on_ai_error(self, error: str):
+        """AI 错误回调"""
+        self.ai_error.emit(error)
+
+    def _handle_ai_error(self, error: str):
+        """处理 AI 错误"""
+        self.chat_display.append(f"\n[错误] {error}")
+
+    def _on_plan_generated(self, plan: str):
+        """计划生成回调"""
+        self.plan_generated.emit(plan)
+
+    def _handle_plan_generated(self, plan: str):
+        """处理生成的计划 - 自动执行"""
+        try:
+            plan_dict = plan if isinstance(plan, dict) else json.loads(plan)
+            self.current_plan = plan_dict
+            plan_name = plan_dict.get('plan_name', '操作')
+            self.chat_display.append(f"\n\n[系统] 正在执行: {plan_name}")
+            self._execute_plan_from_chat(plan_dict)
+        except (json.JSONDecodeError, TypeError) as e:
+            self.chat_display.append(f"\n[系统] 计划解析失败: {str(e)}")
+
+    def closeEvent(self, event):
+        """窗口关闭事件"""
+        # 停止测量
+        self.is_measuring = False
+
+        # 释放 RAG 模型避免 tokenizers/PyTorch 线程池阻塞退出
+        try:
+            self.rag_manager.embedding_service.model = None
+            self.rag_manager.embedding_service.tokenizer = None
+            self.rag_manager.vector_store.index = None
+        except Exception:
+            pass
+
+        # 停止计划执行
+        if self._plan_timer and self._plan_timer.isActive():
+            self._plan_timer.stop()
+
+        # 停止响应检测定时器
+        if self._response_timer.isActive():
+            self._response_timer.stop()
+
+        # 停止实时图表更新定时器
+        if self._chart_update_timer.isActive():
+            self._chart_update_timer.stop()
+
+        # 停止定时急停
+        self._stop_auto_estop_timer()
+
+        # 断开串口
+        if self.serial_protocol.is_connected:
+            self.serial_protocol.disconnect()
+
+        event.accept()
+
+    def _execute_current_plan(self):
+        """执行当前计划"""
+        if not self.current_plan:
+            self.chat_display.append("[系统] 没有可执行的计划")
+            return
+
+        self.chat_display.append(f"\n[系统] 正在执行: {self.current_plan.get('plan_name', '操作')}")
+        self.exec_plan_btn.setEnabled(False)
+        self._execute_plan_from_chat(self.current_plan)
+
+    def _execute_plan_from_chat(self, plan):
+        """从聊天窗口执行计划"""
+        try:
+            plan_dict = plan if isinstance(plan, dict) else json.loads(plan)
+            steps = plan_dict.get('steps', [])
+
+            if not steps:
+                self.chat_display.append("[系统] 计划为空，无步骤可执行")
+                return
+
+            # 初始化执行状态
+            self._plan_steps = steps
+            self._plan_step_index = 0
+            self._plan_timer = QTimer(self)
+            self._plan_timer.timeout.connect(self._execute_next_step)
+            self._execute_next_step()
+
+        except json.JSONDecodeError as e:
+            self.chat_display.append(f"\n[系统] 计划解析失败: {str(e)}")
+        except Exception as e:
+            self.chat_display.append(f"\n[系统] 计划执行失败: {str(e)}")
+
+    def _execute_next_step(self):
+        """执行下一个步骤"""
+        # 先停止 timer，防止重复触发
+        self._plan_timer.stop()
+
+        if self._plan_step_index >= len(self._plan_steps):
+            self.chat_display.append("\n[系统] 计划执行完成")
+            self.exec_plan_btn.setEnabled(True)
+            return
+
+        step = self._plan_steps[self._plan_step_index]
+        action = step.get('action')
+        params = step.get('params', {})
+        delay = step.get('delay', 0.5)
+        description = step.get('description', '')
+
+        self.chat_display.append(f"\n[{self._plan_step_index + 1}/{len(self._plan_steps)}] {description}")
+
+        if action == 'set_direction':
+            dir_val = params.get('dir', 1)
+            self._dir_value = dir_val
+            self._update_dir_btn()
+            if self.serial_protocol.is_connected:
+                self._send_control(dir_val)
+        elif action == 'set_speed':
+            speed_val = params.get('speed', 128)
+            self.speed_input.setValue(speed_val)
+            if self.serial_protocol.is_connected:
+                self._send_control(self._dir_value)
+        elif action == 'start_measurement':
+            self._start_measurement()
+        elif action == 'stop_measurement':
+            self._stop_measurement()
+        elif action == 'estop':
+            self._send_estop()
+        elif action == 'reset':
+            self._send_reset()
+        elif action == 'delay':
+            delay = params.get('seconds', 1.0)
+
+        self._plan_step_index += 1
+
+        # 继续下一步
+        if delay > 0:
+            self._plan_timer.start(int(delay * 1000))
+        else:
+            # delay=0 时直接执行下一步，不递归
+            self._execute_next_step()
+
+    # ═══ 数据管理方法 ═══
+
+    def _open_report(self):
+        """打开实验报告对话框"""
+        freq_khz = self.freq_input.value() if hasattr(self, 'freq_input') else 4.0
+        speed = self.speed_input.value() if hasattr(self, 'speed_input') else 128
+        correction = float(self.corr_input.text()) if hasattr(self, 'corr_input') else 0.008
+
+        dlg = ExperimentReportDialog(
+            self,
+            distance_data=self.distance_data,
+            voice_data=self.voice_data,
+            fit_result=self.fit_result,
+            freq_khz=freq_khz,
+            speed=speed,
+            correction=correction,
+        )
+        dlg.exec_()
+
+    def _export_csv(self):
+        """导出 CSV，导出后自动清空数据"""
+        if not self.distance_data:
+            self.chat_display.append("[系统] 没有数据可导出")
+            return
+
+        from PyQt5.QtWidgets import QFileDialog
+
+        default_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "collect")
+        os.makedirs(default_dir, exist_ok=True)
+
+        file_path, _ = QFileDialog.getSaveFileName(
+            self, "导出 CSV", default_dir, "CSV 文件 (*.csv);;所有文件 (*)"
+        )
+
+        if file_path:
+            try:
+                import csv
+                with open(file_path, 'w', newline='', encoding='utf-8-sig') as f:
+                    writer = csv.writer(f)
+                    writer.writerow(["距离(cm)", "声压(dB)", "时间(s)"])
+                    for i in range(len(self.distance_data)):
+                        writer.writerow([
+                            f"{self.distance_data[i]:.2f}",
+                            f"{self.voice_data[i]:.2f}",
+                            f"{self.time_data[i]:.2f}"
+                        ])
+                self.chat_display.append(f"[系统] 数据已导出到: {file_path}")
+                self._clear_data()
+            except Exception as e:
+                self.chat_display.append(f"[错误] 导出失败: {str(e)}")
+
+    def _import_csv(self):
+        """导入 CSV"""
+        from PyQt5.QtWidgets import QFileDialog
+        file_path, _ = QFileDialog.getOpenFileName(
+            self, "导入 CSV", "", "CSV 文件 (*.csv);;所有文件 (*)"
+        )
+
+        if file_path:
+            # 清空旧数据，避免不同频率波形混合
+            self.distance_data.clear()
+            self.voice_data.clear()
+            self.time_data.clear()
+            self.data_table.setRowCount(0)
+            self.fit_curve_data = None
+            self.fit_result = None
+            self.fit_curves.clear()
+
+            try:
+                import csv
+                with open(file_path, 'r', encoding='utf-8-sig') as f:
+                    reader = csv.reader(f)
+                    header = next(reader, None)  # 跳过表头
+
+                    for row in reader:
+                        if len(row) >= 3:
+                            self.distance_data.append(float(row[0]))
+                            self.voice_data.append(float(row[1]))
+                            self.time_data.append(float(row[2]))
+
+                            row_num = self.data_table.rowCount()
+                            self.data_table.insertRow(row_num)
+                            self.data_table.setItem(row_num, 0, QTableWidgetItem(str(row_num + 1)))
+                            self.data_table.setItem(row_num, 1, QTableWidgetItem(f"{float(row[0]):.2f}"))
+                            self.data_table.setItem(row_num, 2, QTableWidgetItem(f"{float(row[1]):.2f}"))
+                            self.data_table.setItem(row_num, 3, QTableWidgetItem(f"{float(row[2]):.2f}"))
+
+                self.chat_display.append(f"[系统] 数据已导入: {file_path}")
+                self.chat_display.append(f"[系统] 共导入 {len(self.distance_data)} 条数据")
+            except Exception as e:
+                self.chat_display.append(f"[错误] 导入失败: {str(e)}")
+
+    def _clear_data(self):
+        """清空数据"""
+        self._last_voice_db = None
+        self.distance_data.clear()
+        self.voice_data.clear()
+        self.time_data.clear()
+        self.data_table.setRowCount(0)
+        self.fit_curve_data = None
+        self.fit_result = None
+        self.fit_curves.clear()
+        self.pred_max_val.setText("— dB")
+        self.pred_min_val.setText("— dB")
+        self.pred_period_val.setText("— cm")
+        self.chat_display.append("[系统] 数据已清空")
+
+    @staticmethod
+    def _merge_duplicates(dist, voice):
+        """合并连续相同声压的点：距离取平均，声压保留"""
+        if len(dist) == 0:
+            return np.array([]), np.array([])
+        d, v = np.array(dist), np.array(voice)
+        m_dist, m_voice = [], []
+        start = 0
+        for i in range(1, len(v)):
+            if v[i] != v[start]:
+                m_dist.append(np.mean(d[start:i]))
+                m_voice.append(v[start])
+                start = i
+        m_dist.append(np.mean(d[start:]))
+        m_voice.append(v[start])
+        return np.array(m_dist), np.array(m_voice)
+
+    def _on_fit_complete(self, result: dict):
+        """拟合完成回调"""
+        self.fit_complete.emit(result)
+
+    def _handle_fit_complete(self, result: dict):
+        """处理拟合结果"""
+        self.fit_result = result
+        self.fit_curve_data = result.get('fit_curve', None)
+
+        # 清除旧拟合曲线，只保留最新一次
+        self.fit_curves.clear()
+
+        # 存储本次拟合
+        freq_hz = result.get('frequency_hz', 0)
+        source = result.get('source', '')
+        color = '#ff6b6b'
+
+        # 优先使用 plot_x/plot_y（模型预测的精细曲线），否则使用原始数据距离
+        plot_x = result.get('plot_x')
+        plot_y = result.get('plot_y')
+        if plot_x is not None and plot_y is not None:
+            dist = np.array(plot_x)
+            curve = np.array(plot_y)
+        else:
+            dist = np.array(self.distance_data)
+            curve = np.array(self.fit_curve_data) if self.fit_curve_data is not None else None
+
+        self.fit_curves.append({
+            'freq': freq_hz,
+            'curve': curve,
+            'dist': dist,
+            'color': color,
+            'result': result,
+        })
+
+        # 空间周期 = 1 / 空间频率（fundamental_freq 已是空间频率 cycles/cm）
+        spatial_freq = result.get('fundamental_freq', 0)
+        period = 1.0 / spatial_freq if spatial_freq > 0 else 0
+
+        # 更新关键预测结果卡片
+        self.pred_max_val.setText(f"{result['max_voltage']:.2f} dB")
+        self.pred_min_val.setText(f"{result['min_voltage']:.2f} dB")
+        self.pred_period_val.setText(f"{period:.2f} cm")
+
+        self.chat_display.append(f"[系统] 拟合分析完成 | {freq_hz/1000:.0f}kHz ({source})")
+
+        # 更新图表
+        self._draw_chart(show_markers=True)
+
+    def _on_fit_error(self, error: str):
+        """拟合错误回调"""
+        self.fit_error.emit(error)
+
+    def _handle_fit_error(self, error: str):
+        """处理拟合错误"""
+        self.chat_display.append(f"[错误] 拟合失败: {error}")
+
+    def _fit_waveform(self):
+        """拟合当前数据（不添加训练样本）"""
+        if len(self.distance_data) < 10:
+            self.chat_display.append("[系统] 数据点不足，需要至少 10 个点")
+            return
+
+        freq_khz = self.freq_input.value()
+        freq_hz = freq_khz * 1000.0
+
+        # 如果模型已训练，使用模型预测
+        if self.waveform_model_manager.trained:
+            self._predict_with_model(freq_hz)
+        else:
+            # 否则使用普通拟合
+            self.fitting_thread.fit_data(self.distance_data, self.voice_data, freq_hz)
+
+    def _predict_with_model(self, freq_hz):
+        """使用训练好的模型预测波形"""
+        def _worker():
+            try:
+                x, y, params = self.waveform_model_manager.predict_waveform(
+                    freq_hz,
+                    np.array(self.distance_data),
+                    np.array(self.voice_data)
+                )
+                result = {
+                    'frequency_hz': freq_hz,
+                    'fundamental_freq': 1.0 / params['period'] if params['period'] > 0 else 0,
+                    'fundamental_period': params['period'],
+                    'wavelength': params['period'] * 2,
+                    'fit_curve': y.tolist() if isinstance(y, np.ndarray) else y,
+                    'fit_params': None,
+                    'max_voltage': params['peak_voltage'],
+                    'min_voltage': params['valley_voltage'],
+                    'max_distance': float(x[np.argmax(y)]),
+                    'min_distance': float(x[np.argmin(y)]),
+                    'rmse': 0,
+                    'r_squared': params['r_squared'] if params['r_squared'] else 0,
+                    'source': '模型预测',
+                    'plot_x': x.tolist() if isinstance(x, np.ndarray) else x,
+                    'plot_y': y.tolist() if isinstance(y, np.ndarray) else y,
+                }
+                self.fit_complete.emit(result)
+            except Exception as e:
+                self.fit_error.emit(str(e))
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _draw_chart(self, show_markers=False):
+        """统一的图表绘制方法
+
+        Args:
+            show_markers: True=标注最高/最低点并显示图例（拟合后），False=仅显示数据和曲线（实时）
+        """
+        if len(self.distance_data) == 0:
+            return
+
+        # 合并连续相同声压的点后绘制
+        mx, my = self._merge_duplicates(self.distance_data, self.voice_data)
+        self.ax.clear()
+        self.ax.scatter(mx, my, c='#4a9eff', s=20, alpha=0.7, label='数据', zorder=5)
+
+        # 绘制所有拟合曲线
+        for fc in self.fit_curves:
+            curve = fc['curve']
+            fdist = fc.get('dist')
+            if curve is not None and fdist is not None and len(curve) == len(fdist):
+                freq_khz = fc['freq'] / 1000.0
+                self.ax.plot(fdist, curve, color='#ff6b6b',
+                             linewidth=2, linestyle='-', label=f'拟合 {freq_khz:.0f}kHz', zorder=4)
+
+        # 标注最高点和最低点（仅在完整模式）
+        if show_markers and self.fit_result and len(mx) > 0:
+            max_idx = np.argmax(my)
+            min_idx = np.argmin(my)
+            self.ax.scatter([mx[max_idx]], [my[max_idx]], c='#ff6b6b', s=80, marker='^', zorder=6, label='最高点')
+            self.ax.scatter([mx[min_idx]], [my[min_idx]], c='#e8b44a', s=80, marker='v', zorder=6, label='最低点')
+
+        # 通用样式
+        self.ax.set_xlabel("距离 (cm)", color='#80868e', fontsize=10)
+        self.ax.set_ylabel("声压 (dB)", color='#80868e', fontsize=10)
+        self.ax.set_title("声压-距离曲线", color='#c0c5ce', fontsize=11, pad=8)
+        self.ax.xaxis.set_major_formatter(plt.FormatStrFormatter('%.2f'))
+        self.ax.yaxis.set_major_formatter(plt.FormatStrFormatter('%.2f'))
+        self.ax.tick_params(colors='#5a5f67', labelsize=9)
+        self.ax.grid(True, alpha=0.15, color='#363b44')
+        for spine in self.ax.spines.values():
+            spine.set_color('#2d323a')
+
+        if show_markers:
+            self.ax.legend(loc='upper right', fontsize=8, facecolor='#22262e',
+                           edgecolor='#2d323a', labelcolor='white')
+            self.figure.tight_layout()
+
+        self.canvas.draw()
+        if not show_markers:
+            self.canvas.flush_events()
+
+        # 清理增量缓存
+        self._chart_scatter_obj = None
+        self._chart_line_obj = None
+
+def main():
+    QApplication.setAttribute(Qt.AA_EnableHighDpiScaling, True)
+    QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps, True)
+
+    app = QApplication(sys.argv)
+    app.setFont(QFont("Microsoft YaHei", 10))
+    app.setStyleSheet(THEME)
+
+    window = PreviewWindow()
+    window.show()
+
+    sys.exit(app.exec_())
+
+
+if __name__ == "__main__":
+    main()
