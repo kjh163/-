@@ -12,7 +12,7 @@ from PyQt5.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QGridLayout, QSplitter, QGroupBox, QLabel, QPushButton, QComboBox,
     QScrollArea, QTextEdit, QLineEdit, QTableWidget, QTableWidgetItem, QHeaderView,
-    QFrame, QSpinBox, QAbstractSpinBox
+    QFrame, QSpinBox, QDoubleSpinBox, QAbstractSpinBox
 )
 from PyQt5.QtCore import Qt, QSize, pyqtSignal, QTimer
 from PyQt5.QtGui import QFont, QTextCursor
@@ -51,12 +51,6 @@ class PreviewWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle("声速测量实验上位机")
         self.setMinimumSize(QSize(780, 620))
-        self.resize(800, 660)
-
-        # 居中显示
-        screen = QApplication.primaryScreen().availableGeometry()
-        self.move((screen.width() - self.width()) // 2,
-                   (screen.height() - self.height()) // 2)
 
         # AI 线程
         self.ai_thread = AIThread()
@@ -162,7 +156,7 @@ class PreviewWindow(QMainWindow):
         bottom.addWidget(self._create_control_panel())
         bottom.addWidget(self._create_data_panel())
         bottom.addWidget(self._create_ai_panel())
-        bottom.setSizes([160, 360, 320])
+        bottom.setSizes([160, 360, 420])
         main_layout.addWidget(bottom, stretch=4)
 
         # 配置文件路径
@@ -175,6 +169,9 @@ class PreviewWindow(QMainWindow):
         self._load_config()
 
         self._initializing = False  # UI 初始化完成，之后端口变化才触发连接
+
+        # 启动后自动加载 dataset 目录到 RAG
+        QTimer.singleShot(1000, self._auto_load_rag)
 
     def _create_status_bar(self) -> QWidget:
         """顶部状态栏"""
@@ -492,6 +489,23 @@ class PreviewWindow(QMainWindow):
 
         ctrl_layout.addLayout(row5)
 
+        # 退出登录
+        logout_btn = QPushButton("切换用户 / 退出登录")
+        logout_btn.setMinimumHeight(24)
+        logout_btn.setStyleSheet("""
+            QPushButton {
+                background: transparent;
+                border: 1px solid #4a505a;
+                border-radius: 3px;
+                color: #80868e;
+                font-size: 10px;
+                padding: 2px 4px;
+            }
+            QPushButton:hover { border-color: #ff6b6b; color: #ff6b6b; }
+        """)
+        logout_btn.clicked.connect(self._logout)
+        ctrl_layout.addWidget(logout_btn)
+
         layout.addWidget(ctrl_group)
 
         # ── 日志 ──
@@ -559,29 +573,65 @@ class PreviewWindow(QMainWindow):
         # ── 模型预测 ──
         model_group = QGroupBox("模型预测")
         model_layout = QVBoxLayout(model_group)
-        model_layout.setContentsMargins(6, 6, 6, 4)
+        model_layout.setContentsMargins(6, 8, 6, 4)
         model_layout.setSpacing(3)
 
-        # 频率 + 拟合 + 导入
+        # 频率 + 温度 + 拟合 + 导入
         r1 = QHBoxLayout()
         r1.setSpacing(4)
         r1.addWidget(self._make_label("频率"))
 
-        self.freq_input = QSpinBox()
-        self.freq_input.setRange(1, 100)
-        self.freq_input.setValue(4)
-        self.freq_input.setSuffix("kHz")
+        self.freq_input = QDoubleSpinBox()
+        self.freq_input.setRange(0.1, 100.0)
+        self.freq_input.setValue(4.0)
+        self.freq_input.setDecimals(1)
+        self.freq_input.setSingleStep(0.5)
+        self.freq_input.setSuffix(" kHz")
         self.freq_input.setButtonSymbols(QAbstractSpinBox.NoButtons)
         self.freq_input.setFixedHeight(22)
-        self.freq_input.setFixedWidth(58)
+        self.freq_input.setFixedWidth(68)
+        self.freq_input.setStyleSheet("""
+            QDoubleSpinBox {
+                background-color: #000000;
+                border: 1px solid #363b44;
+                border-radius: 3px;
+                color: #c0c5ce;
+                font-size: 11px;
+                padding: 1px 4px;
+            }
+            QDoubleSpinBox:focus { border-color: #e8b44a; }
+        """)
         r1.addWidget(self.freq_input)
+
+        r1.addWidget(self._make_label("温度"))
+
+        self.temp_input = QDoubleSpinBox()
+        self.temp_input.setRange(0.0, 100.0)
+        self.temp_input.setValue(30.0)
+        self.temp_input.setDecimals(1)
+        self.temp_input.setSingleStep(0.1)
+        self.temp_input.setSuffix("°C")
+        self.temp_input.setButtonSymbols(QAbstractSpinBox.NoButtons)
+        self.temp_input.setFixedHeight(22)
+        self.temp_input.setFixedWidth(62)
+        self.temp_input.setStyleSheet("""
+            QDoubleSpinBox {
+                background-color: #000000;
+                border: 1px solid #363b44;
+                border-radius: 3px;
+                color: #c0c5ce;
+                font-size: 11px;
+                padding: 1px 4px;
+            }
+            QDoubleSpinBox:focus { border-color: #e8b44a; }
+        """)
+        r1.addWidget(self.temp_input)
 
         fit_btn = QPushButton("拟合波形")
         fit_btn.setFixedHeight(22)
         fit_btn.setStyleSheet("font-size: 11px; padding: 2px 8px;")
         fit_btn.clicked.connect(self._fit_waveform)
-        r1.addWidget(fit_btn)
-        r1.addStretch()
+        r1.addWidget(fit_btn, stretch=1)
 
         model_layout.addLayout(r1)
 
@@ -620,18 +670,32 @@ class PreviewWindow(QMainWindow):
 
         layout.addLayout(btn_row)
 
-        # RAG管理UI（可折叠，无 stretch，折叠时零留白）
-        from rag.ui import RAGManagerUI
-        self.rag_manager = self.ai_thread.rag_manager
-        self.rag_ui = RAGManagerUI(self.rag_manager)
-        layout.addWidget(self.rag_ui)
+        # 执行计划（放在聊天框上方）
+        self.exec_plan_btn = QPushButton("执行计划")
+        self.exec_plan_btn.setFixedHeight(28)
+        self.exec_plan_btn.setEnabled(False)
+        self.exec_plan_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #1e3a2a;
+                border: 1px solid #3a8a5a;
+                color: #5ac87a;
+                font-weight: 600;
+            }
+            QPushButton:hover { background-color: #2a4a3a; }
+            QPushButton:disabled { background-color: #1e2128; border-color: #2d323a; color: #4a4f57; }
+        """)
+        self.exec_plan_btn.clicked.connect(self._execute_current_plan)
+        layout.addWidget(self.exec_plan_btn)
 
-        # 聊天显示（RAG 展开时让位，保证至少 80px 可见）
+        # RAG 管理器（后台自动加载，无 UI）
+        self.rag_manager = self.ai_thread.rag_manager
+
+        # 聊天显示
         self.chat_display = QTextEdit()
         self.chat_display.setReadOnly(True)
-        self.chat_display.setMinimumHeight(80)
+        self.chat_display.setMinimumHeight(120)
         self.chat_display.setStyleSheet("font-size: 11px;")
-        layout.addWidget(self.chat_display, stretch=2)
+        layout.addWidget(self.chat_display, stretch=3)
 
         # 输入 + 发送
         input_row = QHBoxLayout()
@@ -659,23 +723,6 @@ class PreviewWindow(QMainWindow):
         input_row.addWidget(send_btn)
 
         layout.addLayout(input_row)
-
-        # 执行计划
-        self.exec_plan_btn = QPushButton("执行计划")
-        self.exec_plan_btn.setFixedHeight(28)
-        self.exec_plan_btn.setEnabled(False)
-        self.exec_plan_btn.setStyleSheet("""
-            QPushButton {
-                background-color: #1e3a2a;
-                border: 1px solid #3a8a5a;
-                color: #5ac87a;
-                font-weight: 600;
-            }
-            QPushButton:hover { background-color: #2a4a3a; }
-            QPushButton:disabled { background-color: #1e2128; border-color: #2d323a; color: #4a4f57; }
-        """)
-        self.exec_plan_btn.clicked.connect(self._execute_current_plan)
-        layout.addWidget(self.exec_plan_btn)
 
         return group
 
@@ -1158,9 +1205,6 @@ class PreviewWindow(QMainWindow):
                         plan = json.loads(plan_str)
                         self.current_plan = plan
 
-                        plan_name = plan.get('plan_name', '操作')
-                        self.chat_display.append(f"\n\n[系统] 正在执行: {plan_name}")
-
                         # 自动执行计划
                         self._execute_plan_from_chat(plan)
                     else:
@@ -1189,8 +1233,6 @@ class PreviewWindow(QMainWindow):
         try:
             plan_dict = plan if isinstance(plan, dict) else json.loads(plan)
             self.current_plan = plan_dict
-            plan_name = plan_dict.get('plan_name', '操作')
-            self.chat_display.append(f"\n\n[系统] 正在执行: {plan_name}")
             self._execute_plan_from_chat(plan_dict)
         except (json.JSONDecodeError, TypeError) as e:
             self.chat_display.append(f"\n[系统] 计划解析失败: {str(e)}")
@@ -1235,7 +1277,6 @@ class PreviewWindow(QMainWindow):
             self.chat_display.append("[系统] 没有可执行的计划")
             return
 
-        self.chat_display.append(f"\n[系统] 正在执行: {self.current_plan.get('plan_name', '操作')}")
         self.exec_plan_btn.setEnabled(False)
         self._execute_plan_from_chat(self.current_plan)
 
@@ -1267,7 +1308,6 @@ class PreviewWindow(QMainWindow):
         self._plan_timer.stop()
 
         if self._plan_step_index >= len(self._plan_steps):
-            self.chat_display.append("\n[系统] 计划执行完成")
             self.exec_plan_btn.setEnabled(True)
             return
 
@@ -1277,7 +1317,7 @@ class PreviewWindow(QMainWindow):
         delay = step.get('delay', 0.5)
         description = step.get('description', '')
 
-        self.chat_display.append(f"\n[{self._plan_step_index + 1}/{len(self._plan_steps)}] {description}")
+        
 
         if action == 'set_direction':
             dir_val = params.get('dir', 1)
@@ -1362,7 +1402,7 @@ class PreviewWindow(QMainWindow):
                 self.chat_display.append(f"[错误] 导出失败: {str(e)}")
 
     def _import_csv(self):
-        """导入 CSV"""
+        """导入 CSV（自动从文件名解析温度/频率）"""
         from PyQt5.QtWidgets import QFileDialog
         file_path, _ = QFileDialog.getOpenFileName(
             self, "导入 CSV", "", "CSV 文件 (*.csv);;所有文件 (*)"
@@ -1399,8 +1439,84 @@ class PreviewWindow(QMainWindow):
 
                 self.chat_display.append(f"[系统] 数据已导入: {file_path}")
                 self.chat_display.append(f"[系统] 共导入 {len(self.distance_data)} 条数据")
+
+                # 尝试从文件名解析参数并自动设置频率/温度
+                from waveform_model.ui import WaveformModelUI
+                params = WaveformModelUI.parse_csv_filename(file_path)
+                if params.get('freq_khz'):
+                    self.freq_input.setValue(float(params['freq_khz']))
+                    self.chat_display.append(f"[系统] 自动识别频率: {params['freq_khz']:.1f} kHz")
+                if params.get('temperature') is not None:
+                    self.temp_input.setValue(params['temperature'])
+                    self.chat_display.append(f"[系统] 自动识别温度: {params['temperature']:.0f} °C")
+                if params.get('speed'):
+                    self.chat_display.append(f"[系统] 自动识别速度: {params['speed']:.0f}")
             except Exception as e:
                 self.chat_display.append(f"[错误] 导入失败: {str(e)}")
+
+    def _logout(self):
+        """退出登录，返回登录界面"""
+        from core.user_manager import UserManager
+        reply = QMessageBox.question(
+            self, "退出登录",
+            "确定要退出当前账户吗？\n\n退出后需要重新登录。",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No
+        )
+        if reply == QMessageBox.Yes:
+            # 清除自动登录
+            UserManager().clear_auto_login()
+            # 关闭窗口，run.py 会重新显示登录界面
+            self.close()
+
+    def _auto_load_rag(self):
+        """启动时自动加载 RAG（索引 + 模型）"""
+        import os, sys
+        dataset_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "dataset")
+        rag = self.ai_thread.rag_manager
+
+        def _worker():
+            try:
+                rag._init_components()
+                doc_count = len(rag.doc_registry)
+                index_size = rag.vector_store.index.ntotal if rag.vector_store and rag.vector_store.index else 0
+                print(f"[main] 知识库就绪: {doc_count} 文档, {index_size} 向量", file=sys.stderr, flush=True)
+
+                # 检查新文件...
+                if not os.path.exists(dataset_dir):
+                    return
+
+                files = [f for f in os.listdir(dataset_dir) if f.endswith(('.pdf', '.jsonl'))]
+                registered = {d['path'] for d in rag.doc_registry}
+                new_files = []
+                for f in files:
+                    fpath = os.path.abspath(os.path.join(dataset_dir, f))
+                    if fpath not in registered:
+                        new_files.append(f)
+
+                if not new_files:
+                    return
+
+                total = 0
+                for f in new_files:
+                    fpath = os.path.join(dataset_dir, f)
+                    doc_type = 'pdf' if f.endswith('.pdf') else 'jsonl'
+                    try:
+                        count = rag.add_document(fpath, doc_type, save=False)
+                        total += count
+                    except Exception as e:
+                        print(f"[main] RAG 加载 {f} 失败: {e}", file=sys.stderr, flush=True)
+
+                if new_files:
+                    try:
+                        rag._save_index()
+                    except Exception:
+                        pass
+                    print(f"[main] 知识库新增 {len(new_files)} 文档, {total} 片段", file=sys.stderr, flush=True)
+
+            except Exception as e:
+                print(f"[main] 知识库加载失败: {e}", file=sys.stderr, flush=True)
+
+        threading.Thread(target=_worker, daemon=True).start()
 
     def _clear_data(self):
         """清空数据"""
@@ -1469,14 +1585,15 @@ class PreviewWindow(QMainWindow):
             'result': result,
         })
 
-        # 空间周期 = 1 / 空间频率（fundamental_freq 已是空间频率 cycles/cm）
-        spatial_freq = result.get('fundamental_freq', 0)
-        period = 1.0 / spatial_freq if spatial_freq > 0 else 0
+        # 使用 wavelength（理论波长）作为主显示，fundamental_period 是检测周期
+        wavelength = result.get('wavelength', 0)
+        fit_period = result.get('fundamental_period', 0)
+        period_display = wavelength if wavelength > 0 else fit_period
 
         # 更新关键预测结果卡片
         self.pred_max_val.setText(f"{result['max_voltage']:.2f} dB")
         self.pred_min_val.setText(f"{result['min_voltage']:.2f} dB")
-        self.pred_period_val.setText(f"{period:.2f} cm")
+        self.pred_period_val.setText(f"{period_display:.2f} cm")
 
         self.chat_display.append(f"[系统] 拟合分析完成 | {freq_hz/1000:.0f}kHz ({source})")
 
@@ -1499,20 +1616,22 @@ class PreviewWindow(QMainWindow):
 
         freq_khz = self.freq_input.value()
         freq_hz = freq_khz * 1000.0
+        temperature = self.temp_input.value()
 
         # 如果模型已训练，使用模型预测
         if self.waveform_model_manager.trained:
-            self._predict_with_model(freq_hz)
+            self._predict_with_model(freq_hz, temperature)
         else:
             # 否则使用普通拟合
-            self.fitting_thread.fit_data(self.distance_data, self.voice_data, freq_hz)
+            self.fitting_thread.fit_data(self.distance_data, self.voice_data, freq_hz, temperature)
 
-    def _predict_with_model(self, freq_hz):
+    def _predict_with_model(self, freq_hz, temperature=None):
         """使用训练好的模型预测波形"""
         def _worker():
             try:
                 x, y, params = self.waveform_model_manager.predict_waveform(
                     freq_hz,
+                    temperature,
                     np.array(self.distance_data),
                     np.array(self.voice_data)
                 )
@@ -1560,7 +1679,7 @@ class PreviewWindow(QMainWindow):
             if curve is not None and fdist is not None and len(curve) == len(fdist):
                 freq_khz = fc['freq'] / 1000.0
                 self.ax.plot(fdist, curve, color='#ff6b6b',
-                             linewidth=2, linestyle='-', label=f'拟合 {freq_khz:.0f}kHz', zorder=4)
+                             linewidth=2, linestyle='-', label=f'拟合 {freq_khz:.1f}kHz', zorder=4)
 
         # 标注最高点和最低点（仅在完整模式）
         if show_markers and self.fit_result and len(mx) > 0:

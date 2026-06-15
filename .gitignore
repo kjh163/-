@@ -1,0 +1,40 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+dist/
+build/
+
+# IDE
+.vscode/
+.idea/
+.codegraph/
+.understand-anything/
+
+# User data / config (contains personal settings)
+config/app.json
+config/auto_login.json
+config/users.json
+config/rag_documents.json
+config/fit_model.json
+config/wave_template*.json
+config/halfwave_cnn.pt
+config/halfwave_dataset.json
+config/conditional_cnn_meta.json
+
+# RAG data (large binary files)
+data/rag_index.faiss
+data/rag_index.pkl
+data/huggingface_cache/
+
+# Model cache
+models/
+
+# Test / temp
+*.pytest_cache/
+test_*.py
+t.py
+
+# Experiment outputs
+collect/*.png

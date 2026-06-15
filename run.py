@@ -27,6 +27,7 @@ from PyQt5.QtWidgets import QApplication
 from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QFont
 from core.login_dialog import LoginDialog
+from core.user_manager import UserManager
 from core.theme import THEME
 
 if __name__ == "__main__":
@@ -37,12 +38,35 @@ if __name__ == "__main__":
     app.setFont(QFont("Microsoft YaHei", 10))
     app.setStyleSheet(THEME)
 
-    # 先显示登录界面
-    login = LoginDialog()
-    if login.exec_() == LoginDialog.Accepted:
-        from core.main_window import PreviewWindow
-        window = PreviewWindow()
-        window.show()
-        sys.exit(app.exec_())
-    else:
-        sys.exit(0)
+    while True:
+        # 检查自动登录
+        user_mgr = UserManager()
+        auto_user = user_mgr.get_auto_login()
+        skip_login = auto_user is not None
+
+        if skip_login:
+            print(f"[run.py] 自动登录: {auto_user['username']}", file=sys.stderr, flush=True)
+            from core.main_window import PreviewWindow
+            window = PreviewWindow()
+            window.showMaximized()
+            app.exec_()
+            # 窗口关闭后检查是否是登出（auto_login 被清除）
+            if not UserManager().get_auto_login():
+                continue  # 重新显示登录界面
+            break
+        else:
+            # 显示登录界面
+            login = LoginDialog()
+            if login.exec_() == LoginDialog.Accepted:
+                from core.main_window import PreviewWindow
+                window = PreviewWindow()
+                window.showMaximized()
+                app.exec_()
+                # 窗口关闭后检查是否是登出
+                if not UserManager().get_auto_login():
+                    continue  # 重新显示登录界面
+                break
+            else:
+                break
+
+    sys.exit(0)

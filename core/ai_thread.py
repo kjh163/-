@@ -13,7 +13,7 @@ from rag.manager import RAGManager
 # 百度千帆 Qwen3-VL 模型配置（完整保留所有参数）
 BASE_URL = "https://qianfan.baidubce.com/v2"
 MODEL_NAME = "qwen3-vl-8b-instruct"
-API_KEY = 
+API_KEY = "REDACTED"
 
 
 class AIThread:

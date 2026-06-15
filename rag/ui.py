@@ -183,6 +183,20 @@ class RAGManagerUI(QWidget):
         content.addLayout(btn_row)
 
         self._update_dataset_info()
+        self._refresh_doc_list()
+
+    def _refresh_doc_list(self):
+        """从 registry 刷新已加载文档列表"""
+        self.doc_list.clear()
+        if self.rag_manager.doc_registry:
+            for entry in self.rag_manager.doc_registry:
+                name = os.path.basename(entry['path'])
+                self.doc_list.addItem(f"{name}  [{entry['type']}]")
+            self.doc_list.setMaximumHeight(max(30, min(120, len(self.rag_manager.doc_registry) * 22)))
+            self.status_label.setText(f"已加载 {len(self.rag_manager.doc_registry)} 个文档（下次启动自动引用）")
+        else:
+            self.doc_list.setMaximumHeight(30)
+            self._update_dataset_info()
 
     def _add_document(self):
         file_path, _ = QFileDialog.getOpenFileName(
@@ -241,8 +255,10 @@ class RAGManagerUI(QWidget):
     def _on_add_done(self, file_path, count):
         self.add_btn.setEnabled(True)
         self.load_all_btn.setEnabled(True)
-        self.doc_list.addItem(f"{file_path.split('/')[-1]} ({count}个片段)")
-        self.status_label.setText(f"已添加：{file_path.split('/')[-1]}")
+        name = os.path.basename(file_path)
+        self.doc_list.addItem(f"{name} ({count}个片段)")
+        self.doc_list.setMaximumHeight(max(30, min(120, self.doc_list.count() * 22)))
+        self.status_label.setText(f"已添加：{name}（已保存，下次启动自动引用）")
 
     def _on_add_error(self, error_msg):
         self.add_btn.setEnabled(True)
@@ -252,19 +268,29 @@ class RAGManagerUI(QWidget):
     def _delete_document(self):
         current_item = self.doc_list.currentItem()
         if current_item:
-            self.doc_list.takeItem(self.doc_list.row(current_item))
-            self.status_label.setText("已删除文档")
+            row = self.doc_list.currentRow()
+            # 从 registry 中移除
+            if row < len(self.rag_manager.doc_registry):
+                entry = self.rag_manager.doc_registry[row]
+                self.rag_manager.remove_document(entry['path'])
+            self.doc_list.takeItem(row)
+            self.doc_list.setMaximumHeight(max(30, min(120, self.doc_list.count() * 22)))
+            self.status_label.setText(f"已删除（需重新加载索引以清除向量）")
 
     def _update_dataset_info(self):
-        dataset_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "dataset")
-        if os.path.exists(dataset_dir):
-            files = [f for f in os.listdir(dataset_dir) if f.endswith(('.pdf', '.jsonl'))]
-            if files:
-                self.status_label.setText(f"dataset 目录：{len(files)} 个文档待加载")
-            else:
-                self.status_label.setText("dataset 目录为空，请放入 PDF/JSONL 文件")
+        """显示初始状态"""
+        if self.rag_manager.doc_registry:
+            self.status_label.setText(f"已加载 {len(self.rag_manager.doc_registry)} 个文档（下次启动自动引用）")
         else:
-            self.status_label.setText("dataset 目录不存在")
+            dataset_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "dataset")
+            if os.path.exists(dataset_dir):
+                files = [f for f in os.listdir(dataset_dir) if f.endswith(('.pdf', '.jsonl'))]
+                if files:
+                    self.status_label.setText(f"dataset 目录：{len(files)} 个文档，点击「一键加载」导入")
+                else:
+                    self.status_label.setText("dataset 目录为空，请放入 PDF/JSONL 文件")
+            else:
+                self.status_label.setText("dataset 目录不存在")
 
     def _load_all_from_dataset(self):
         dataset_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "dataset")
@@ -276,6 +302,31 @@ class RAGManagerUI(QWidget):
         if not files:
             QMessageBox.information(self, "提示", "dataset 目录中没有 PDF/JSONL 文件")
             return
+
+        # 跳过已注册的文档
+        registered_paths = {d['path'] for d in self.rag_manager.doc_registry}
+        new_files = []
+        skipped = 0
+        for f in files:
+            fpath = os.path.abspath(os.path.join(dataset_dir, f))
+            if fpath in registered_paths:
+                skipped += 1
+            else:
+                new_files.append(f)
+
+        if not new_files:
+            QMessageBox.information(self, "提示",
+                f"所有 {len(files)} 个文档已加载，无需重复导入。\n"
+                f"如需重建索引，请先删除再重新加载。")
+            return
+
+        if skipped > 0:
+            reply = QMessageBox.question(self, "确认",
+                f"共 {len(files)} 个文件，其中 {skipped} 个已加载，将导入 {len(new_files)} 个新文件。继续？",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes)
+            if reply != QMessageBox.Yes:
+                return
+            files = new_files
 
         self.load_all_btn.setEnabled(False)
         self.add_btn.setEnabled(False)
@@ -338,5 +389,6 @@ class RAGManagerUI(QWidget):
         self.doc_list.clear()
         for f in loaded_files:
             self.doc_list.addItem(f)
-        self.status_label.setText(f"已加载 {len(loaded_files)} 个文档，共 {total} 个片段")
+        self.doc_list.setMaximumHeight(max(30, min(120, len(loaded_files) * 22)))
+        self.status_label.setText(f"已加载 {len(loaded_files)} 个文档，共 {total} 个片段（已保存，下次启动自动引用）")
         self.progress_bar.hide()

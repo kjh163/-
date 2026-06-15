@@ -19,7 +19,15 @@ import os
 
 
 class WaveformModelManager:
-    """频率→波形形状映射模型管理器"""
+    """频率+温度→波形形状映射模型管理器
+
+    温度-声速关系使用物理公式: v = 331.3 + 0.606 * T  (m/s)
+    周期 = v / frequency
+    """
+
+    # 声速物理公式常数
+    SOUND_SPEED_BASE = 331.3   # 0°C 时的声速 (m/s)
+    SOUND_SPEED_COEFF = 0.606  # 温度系数 (m/s/°C)
 
     def __init__(self):
         self.samples = []  # list of sample dicts
@@ -31,21 +39,42 @@ class WaveformModelManager:
         self.center = None         # (peak + valley) / 2
         self.amplitude = None      # (peak - valley) / 2
 
-        # 从数据中拟合的声速常数 (period * frequency)
+        # 声速常数 (period * frequency)，由物理公式按温度计算
+        # 保留多温度支持: {temperature: calibrated_speed_cm_s}
         self.calibrated_speed = None
+        self.temp_speeds = {}  # {temperature: speed_cm_s}
 
         # 每个频率的周期和相位
         self.freq_periods = {}  # {freq_hz: period}
         self.freq_phases = {}   # {freq_hz: phase}
         self.freq_fourier = {}  # {freq_hz: [c, a1, b1, a2, b2]}
 
-    def add_sample(self, freq_hz, dist_data, voice_data):
+    @staticmethod
+    def speed_of_sound_cm_s(temperature_c: float) -> float:
+        """根据温度计算声速 (cm/s)
+
+        v = 331.3 + 0.606 * T  (m/s)，转换为 cm/s
+        """
+        return (WaveformModelManager.SOUND_SPEED_BASE +
+                WaveformModelManager.SOUND_SPEED_COEFF * temperature_c) * 100.0
+
+    @staticmethod
+    def theoretical_period(freq_hz: float, temperature_c: float) -> float:
+        """根据频率和温度计算理论周期 (cm)
+
+        period = speed_of_sound / frequency
+        """
+        speed = WaveformModelManager.speed_of_sound_cm_s(temperature_c)
+        return speed / freq_hz if freq_hz > 0 else 0.0
+
+    def add_sample(self, freq_hz, dist_data, voice_data, temperature=None):
         """从原始数据提取一个训练样本
 
         Args:
             freq_hz: 声波频率 (Hz)
             dist_data: 距离数据 (list/array, cm)
             voice_data: 声压数据 (list/array, dB)
+            temperature: 温度 (°C)，用于计算理论声速
 
         Returns:
             dict: 样本摘要
@@ -69,36 +98,29 @@ class WaveformModelManager:
         if period <= 0:
             raise ValueError("无法检测到周期，请检查数据")
 
-        # 3. 验证：如果已有校准声速，检查检测结果
-        if self.calibrated_speed and self.calibrated_speed > 0:
-            detected_speed = period * freq_hz
-            deviation = abs(detected_speed - self.calibrated_speed) / self.calibrated_speed
+        # 3. 用物理公式验证检测到的周期
+        if temperature is not None:
+            theoretical = self.theoretical_period(freq_hz, temperature)
+            deviation = abs(period - theoretical) / theoretical if theoretical > 0 else 0
             if deviation > 0.3:
-                print(f"[模型] 检测周期偏差 {deviation*100:.0f}%，使用校准声速推算")
-                period = self.calibrated_speed / freq_hz
-        elif len(peak_distances) >= 2:
-            # 有足够多波峰，用检测结果初始化校准声速
-            pass  # 在 train() 中统一处理
+                print(f"[模型] 检测周期偏差 {deviation*100:.0f}% (检测={period:.2f}cm, 理论={theoretical:.2f}cm)，使用理论值")
+                period = theoretical
+            else:
+                print(f"[模型] 检测周期与理论值吻合 (偏差 {deviation*100:.1f}%)")
 
-        # 4. 傅里叶级数拟合（基频 + 1个谐波，捕获波峰宽/波谷窄的不对称性）
-        fourier_coeffs = self._fit_fourier_lsq(dist, voice, period, n_harmonics=2)
+        # 4. 傅里叶级数拟合（基频 + 3个谐波 + 谷底加权）
+        fourier_coeffs = self._fit_fourier_lsq(dist, voice, period, n_harmonics=6, valley_weight=5.0)
 
         center = float(fourier_coeffs[0])
         a1, b1 = float(fourier_coeffs[1]), float(fourier_coeffs[2])
-        a2, b2 = float(fourier_coeffs[3]), float(fourier_coeffs[4])
-
         fundamental_amp = np.sqrt(a1**2 + b1**2)
         phase = float(np.arctan2(-b1, a1))
-        harmonic_ratio = np.sqrt(a2**2 + b2**2) / fundamental_amp if fundamental_amp > 0 else 0
 
         # 振幅用全局极值
         amplitude = (peak_voltage - valley_voltage) / 2
 
-        # 5. 生成拟合曲线（傅里叶级数）
-        theta = 2 * np.pi * dist / period
-        fit_curve = (center +
-                     a1 * np.cos(theta) + b1 * np.sin(theta) +
-                     a2 * np.cos(2 * theta) + b2 * np.sin(2 * theta))
+        # 5. 生成拟合曲线（全部谐波）
+        fit_curve = self._build_fourier_curve(dist, fourier_coeffs, period)
 
         ss_res = np.sum((voice - fit_curve) ** 2)
         ss_tot = np.sum((voice - np.mean(voice)) ** 2)
@@ -106,14 +128,12 @@ class WaveformModelManager:
 
         # 6. 生成精细拟合曲线
         x_fine = np.linspace(dist[0], dist[-1], max(len(dist) * 10, 1000))
-        theta_fine = 2 * np.pi * x_fine / period
-        fit_fine = (center +
-                    a1 * np.cos(theta_fine) + b1 * np.sin(theta_fine) +
-                    a2 * np.cos(2 * theta_fine) + b2 * np.sin(2 * theta_fine))
+        fit_fine = self._build_fourier_curve(x_fine, fourier_coeffs, period)
 
         # 7. 保存样本
         sample = {
             'freq_hz': freq_hz,
+            'temperature': temperature,
             'period': period,
             'phase': phase,
             'peak_voltage': peak_voltage,
@@ -121,8 +141,7 @@ class WaveformModelManager:
             'center': center,
             'amplitude': amplitude,
             'fundamental_amp': fundamental_amp,
-            'harmonic_ratio': harmonic_ratio,
-            'fourier_coeffs': [center, a1, b1, a2, b2],
+            'fourier_coeffs': fourier_coeffs.tolist(),
             'r_squared': r_squared,
             'dist': dist.tolist(),
             'fit_curve': fit_curve.tolist(),
@@ -143,12 +162,36 @@ class WaveformModelManager:
         self.trained = False
         return self._sample_summary(sample)
 
-    def train(self):
-        """训练模型：提取共享参数并拟合声速常数"""
+    def train(self, min_r_squared: float = 0.5):
+        """训练模型：提取共享参数并使用物理公式计算声速
+
+        Args:
+            min_r_squared: 最低 R² 阈值，低于此值的样本将被自动过滤
+        """
         if len(self.samples) < 1:
             raise ValueError("至少需要 1 个样本才能训练")
 
-        # 1. 提取所有样本的最高点和最低点，使用中位数
+        # 0. 质量过滤：剔除 R² 过低的样本
+        valid_samples = []
+        filtered_count = 0
+        for s in self.samples:
+            r2 = float(s.get('r_squared', 0))
+            if r2 >= min_r_squared:
+                valid_samples.append(s)
+            else:
+                freq = float(s.get('freq_hz', 0)) / 1000.0
+                temp = s.get('temperature')
+                t_str = f" T={temp:.0f}°C" if temp is not None else ""
+                print(f"[模型] 过滤低质量样本: {freq:.1f}kHz{t_str} R²={r2:.4f} < {min_r_squared}")
+                filtered_count += 1
+
+        if not valid_samples:
+            raise ValueError(f"所有 {len(self.samples)} 个样本的 R² 均低于 {min_r_squared}，请检查数据")
+
+        if filtered_count:
+            print(f"[模型] 已自动过滤 {filtered_count} 个低质量样本，保留 {len(valid_samples)} 个")
+            # 同时从 self.samples 中移除被过滤的
+            self.samples = valid_samples
         peak_voltages = [float(s.get('peak_voltage', s.get('peak', 0))) for s in self.samples]
         valley_voltages = [float(s.get('valley_voltage', s.get('valley', 0))) for s in self.samples]
 
@@ -157,30 +200,29 @@ class WaveformModelManager:
         self.center = (self.peak_voltage + self.valley_voltage) / 2
         self.amplitude = (self.peak_voltage - self.valley_voltage) / 2
 
-        # 2. 从多频率数据中拟合声速常数
-        #    period * frequency = calibrated_speed (应为常数)
-        speeds = []
-        weights = []
+        # 2. 使用物理公式按温度计算声速
+        #    v = 331.3 + 0.606*T (m/s) → 转换为 cm/s
+        self.temp_speeds = {}
+        temperatures_seen = set()
         for s in self.samples:
-            freq_hz = float(s['freq_hz'])
-            period = float(s['period'])
-            peak_dists = s.get('peak_distances', [])
+            t = s.get('temperature')
+            if t is not None:
+                temperatures_seen.add(float(t))
 
-            # 权重：波峰间距数量越多，检测越可靠
-            w = max(1, len(peak_dists))
-            speeds.append(period * freq_hz)
-            weights.append(w)
+        for t in sorted(temperatures_seen):
+            self.temp_speeds[t] = self.speed_of_sound_cm_s(t)
 
-        if len(speeds) >= 2:
-            # 加权中位数（更鲁棒）
-            sorted_pairs = sorted(zip(speeds, weights), key=lambda x: x[0])
-            cumsum = np.cumsum([w for _, w in sorted_pairs])
-            median_idx = np.searchsorted(cumsum, cumsum[-1] / 2)
-            self.calibrated_speed = float(sorted_pairs[median_idx][0])
-        elif len(speeds) == 1:
-            self.calibrated_speed = float(speeds[0])
+        # 取所有样本温度的平均值作为默认 calibrated_speed
+        if self.temp_speeds:
+            self.calibrated_speed = float(np.mean(list(self.temp_speeds.values())))
         else:
-            self.calibrated_speed = None
+            # 无温度信息时，从数据中拟合
+            speeds = []
+            for s in self.samples:
+                freq_hz = float(s['freq_hz'])
+                period = float(s['period'])
+                speeds.append(period * freq_hz)
+            self.calibrated_speed = float(np.median(speeds)) if speeds else None
 
         # 3. 保存每个频率的周期、相位和傅里叶系数
         self.freq_periods = {}
@@ -201,21 +243,38 @@ class WaveformModelManager:
         print(f"  最低点: {self.valley_voltage:.2f} dB")
         print(f"  中心: {self.center:.2f} dB")
         print(f"  振幅: {self.amplitude:.2f} dB")
-        print(f"  校准声速: {self.calibrated_speed:.0f}" if self.calibrated_speed else "  校准声速: 未拟合")
+        if self.temp_speeds:
+            print(f"  温度-声速 (物理公式):")
+            for t in sorted(self.temp_speeds):
+                print(f"    {t:.0f}°C → {self.temp_speeds[t]:.0f} cm/s")
+        else:
+            print(f"  校准声速: {self.calibrated_speed:.0f}" if self.calibrated_speed else "  校准声速: 未拟合")
         print(f"  样本数: {len(self.samples)}")
         for s in self.samples:
-            print(f"    {s['freq_hz']:.0f}Hz: period={s['period']:.2f}cm, R2={s.get('r_squared', 0):.4f}")
+            t_str = f" {s.get('temperature', '?')}°C" if s.get('temperature') is not None else ""
+            print(f"    {s['freq_hz']:.0f}Hz{t_str}: period={s['period']:.2f}cm, R²={s.get('r_squared', 0):.4f}")
 
-    def predict(self, freq_hz, x_data=None, y_data=None):
-        """预测指定频率的波形参数"""
+    def predict(self, freq_hz, temperature=None, x_data=None, y_data=None):
+        """预测指定频率和温度的波形参数
+
+        Args:
+            freq_hz: 声波频率 (Hz)
+            temperature: 温度 (°C)，用于物理公式计算周期
+            x_data: 可选的实际距离数据
+            y_data: 可选的实际声压数据
+        """
         if not self.trained:
             raise RuntimeError("模型尚未训练，请先调用 train()")
 
-        # 用校准声速计算周期
-        if self.calibrated_speed and self.calibrated_speed > 0:
+        # 用物理公式按温度计算周期
+        if temperature is not None:
+            period = self.theoretical_period(freq_hz, temperature)
+            speed = self.speed_of_sound_cm_s(temperature)
+            print(f"[模型预测] T={temperature:.0f}°C, f={freq_hz:.0f}Hz → v={speed:.0f}cm/s, period={period:.2f}cm")
+        elif self.calibrated_speed and self.calibrated_speed > 0:
             period = self.calibrated_speed / freq_hz
         else:
-            raise RuntimeError("校准声速未拟合，无法预测")
+            raise RuntimeError("校准声速未拟合且未提供温度，无法预测")
 
         # 找相近频率的样本，获取傅里叶系数和相位
         phase = 0.0
@@ -232,35 +291,27 @@ class WaveformModelManager:
         if x_data is not None and y_data is not None and len(x_data) >= 10:
             x_arr = np.array(x_data)
             y_arr = np.array(y_data)
-            fourier_coeffs = self._fit_fourier_lsq(x_arr, y_arr, period, n_harmonics=2)
+            fourier_coeffs = self._fit_fourier_lsq(x_arr, y_arr, period, n_harmonics=6, valley_weight=5.0)
             phase = float(np.arctan2(-fourier_coeffs[2], fourier_coeffs[1]))
 
-            # 验证振幅
+            # 振幅验证 + 温和校正（不超过 20%）
             c = float(fourier_coeffs[0])
-            a1, b1 = float(fourier_coeffs[1]), float(fourier_coeffs[2])
-            a2, b2 = float(fourier_coeffs[3]), float(fourier_coeffs[4])
-            theta = 2 * np.pi * x_arr / period
-            fit_curve = (c + a1 * np.cos(theta) + b1 * np.sin(theta) +
-                         a2 * np.cos(2 * theta) + b2 * np.sin(2 * theta))
+            fit_curve = self._build_fourier_curve(x_arr, fourier_coeffs, period)
             data_max = np.max(y_arr)
             data_min = np.min(y_arr)
             fit_max = np.max(fit_curve)
             fit_min = np.min(fit_curve)
 
             if fit_max < data_max or fit_min > data_min:
-                scale = max((data_max - c) / (fit_max - c) if fit_max != c else 1,
-                            (c - data_min) / (c - fit_min) if fit_min != c else 1)
-                if scale > 1:
+                scale = max((data_max - c) / (fit_max - c) if fit_max > c + 0.1 else 1,
+                            (c - data_min) / (c - fit_min) if fit_min < c - 0.1 else 1)
+                scale = min(scale, 1.2)
+                if scale > 1.01:
                     fourier_coeffs = np.array(fourier_coeffs)
-                    fourier_coeffs[0] = c  # keep center
                     fourier_coeffs[1:] *= scale
 
         if fourier_coeffs is None:
-            fourier_coeffs = [self.center, self.amplitude, 0, 0, 0]
-
-        harmonic_ratio = (np.sqrt(fourier_coeffs[3]**2 + fourier_coeffs[4]**2) /
-                          np.sqrt(fourier_coeffs[1]**2 + fourier_coeffs[2]**2)
-                          if np.sqrt(fourier_coeffs[1]**2 + fourier_coeffs[2]**2) > 0 else 0)
+            fourier_coeffs = [self.center, self.amplitude, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 
         return {
             'freq_hz': freq_hz,
@@ -270,33 +321,27 @@ class WaveformModelManager:
             'valley_voltage': self.center - self.amplitude,
             'center': float(fourier_coeffs[0]),
             'amplitude': self.amplitude,
-            'harmonic_ratio': harmonic_ratio,
             'fourier_coeffs': [float(c) for c in fourier_coeffs],
             'r_squared': None,
             'calibrated_speed': self.calibrated_speed,
         }
 
-    def predict_waveform(self, freq_hz, x_data=None, y_data=None, n_points=500):
+    def predict_waveform(self, freq_hz, temperature=None, x_data=None, y_data=None, n_points=500):
         """生成预测波形曲线（傅里叶级数）"""
-        params = self.predict(freq_hz, x_data, y_data)
+        params = self.predict(freq_hz, temperature, x_data, y_data)
 
         if x_data is not None and len(x_data) > 0:
             x = np.linspace(min(x_data), max(x_data), n_points)
         else:
             x = np.linspace(0, params['period'] * 3, n_points)
 
-        # 用傅里叶系数生成曲线
-        fc = params['fourier_coeffs']
-        c, a1, b1, a2, b2 = fc[0], fc[1], fc[2], fc[3], fc[4]
-        theta = 2 * np.pi * x / params['period']
-        y = c + a1 * np.cos(theta) + b1 * np.sin(theta) + a2 * np.cos(2 * theta) + b2 * np.sin(2 * theta)
+        # 用傅里叶系数生成曲线（支持全部谐波）
+        y = self._build_fourier_curve(x, params['fourier_coeffs'], params['period'])
 
         # 计算 R²
         r_squared = None
         if x_data is not None and y_data is not None and len(x_data) >= 10:
-            theta_d = 2 * np.pi * np.array(x_data) / params['period']
-            y_pred = (c + a1 * np.cos(theta_d) + b1 * np.sin(theta_d) +
-                      a2 * np.cos(2 * theta_d) + b2 * np.sin(2 * theta_d))
+            y_pred = self._build_fourier_curve(np.array(x_data), params['fourier_coeffs'], params['period'])
             ss_res = np.sum((np.array(y_data) - y_pred) ** 2)
             ss_tot = np.sum((np.array(y_data) - np.mean(y_data)) ** 2)
             r_squared = float(1 - ss_res / ss_tot) if ss_tot > 0 else 0.0
@@ -380,7 +425,7 @@ class WaveformModelManager:
 
         for distance_param in candidate_distances:
             for height_factor in [0.5, 0.0, -0.5]:
-                for prominence_factor in [0.5, 0.3, 0.1]:
+                for prominence_factor in [0.5, 0.3]:
                     height = mean_voltage + height_factor * std_voltage
                     prominence = prominence_factor * std_voltage
 
@@ -446,6 +491,17 @@ class WaveformModelManager:
 
         return period, best_peaks, peak_distances
 
+    @staticmethod
+    def _build_fourier_curve(x, coeffs, period):
+        """用傅里叶系数生成曲线"""
+        theta = 2 * np.pi * np.array(x, dtype=float) / period
+        y = np.full_like(theta, float(coeffs[0]))
+        for k in range(1, (len(coeffs) - 1) // 2 + 1):
+            ak = float(coeffs[2 * k - 1])
+            bk = float(coeffs[2 * k])
+            y += ak * np.cos(k * theta) + bk * np.sin(k * theta)
+        return y
+
     def _find_peaks_simple(self, voltage):
         """简单方法找峰值（回退方案）"""
         n = len(voltage)
@@ -457,10 +513,12 @@ class WaveformModelManager:
                     peaks.append(i)
         return np.array(peaks)
 
-    def _fit_fourier_lsq(self, distance, voltage, period, n_harmonics=2):
-        """傅里叶级数最小二乘拟合
+    def _fit_fourier_lsq(self, distance, voltage, period, n_harmonics=4, valley_weight=3.0):
+        """傅里叶级数加权最小二乘拟合
 
         y(x) = c + Σ [a_n*cos(n*θ) + b_n*sin(n*θ)], θ = 2πx/period
+
+        谷底加权：声压越低的点权重越大，强制拟合曲线贴近尖锐谷底。
 
         返回: np.array([c, a1, b1, a2, b2, ...])
         """
@@ -473,7 +531,21 @@ class WaveformModelManager:
             cols.append(np.sin(k * theta))
 
         M = np.column_stack(cols)
-        coeffs, _, _, _ = np.linalg.lstsq(M, voltage, rcond=None)
+
+        # 谷底加权
+        center_est = np.mean(voltage)
+        amplitude_est = (np.max(voltage) - np.min(voltage)) / 2
+        if amplitude_est > 0:
+            raw_weights = 1.0 + valley_weight * np.maximum(0, (center_est - voltage) / amplitude_est)
+        else:
+            raw_weights = np.ones(n)
+
+        weights = raw_weights / np.mean(raw_weights)
+        W = np.diag(np.sqrt(weights))
+        M_weighted = W @ M
+        y_weighted = W @ voltage
+
+        coeffs, _, _, _ = np.linalg.lstsq(M_weighted, y_weighted, rcond=None)
 
         return coeffs
 
@@ -497,6 +569,7 @@ class WaveformModelManager:
 
         return {
             'freq_hz': float(sample['freq_hz']),
+            'temperature': sample.get('temperature'),
             'r_squared': float(sample.get('r_squared', 0)),
             'period': float(sample['period']),
             'peak_voltage': peak_voltage,
@@ -523,10 +596,13 @@ class WaveformModelManager:
             'center': self.center,
             'amplitude': self.amplitude,
             'calibrated_speed': self.calibrated_speed,
+            'temp_speeds': {str(k): v for k, v in self.temp_speeds.items()},
             'freq_periods': {str(k): v for k, v in self.freq_periods.items()},
             'freq_phases': {str(k): v for k, v in self.freq_phases.items()},
             'freq_fourier': {str(k): v for k, v in self.freq_fourier.items()},
             'trained': self.trained,
+            'sound_speed_base': self.SOUND_SPEED_BASE,
+            'sound_speed_coeff': self.SOUND_SPEED_COEFF,
         }
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, 'w', encoding='utf-8') as f:
@@ -552,6 +628,11 @@ class WaveformModelManager:
         self.center = float(data['center']) if data.get('center') is not None else None
         self.amplitude = float(data['amplitude']) if data.get('amplitude') is not None else None
         self.calibrated_speed = float(data['calibrated_speed']) if data.get('calibrated_speed') is not None else None
+        self.temp_speeds = {float(k): float(v) for k, v in data.get('temp_speeds', {}).items()}
+        # 兼容旧格式：加载声速公式常数
+        if 'sound_speed_base' in data:
+            self.SOUND_SPEED_BASE = float(data['sound_speed_base'])
+            self.SOUND_SPEED_COEFF = float(data['sound_speed_coeff'])
         self.freq_periods = {float(k): float(v) for k, v in data.get('freq_periods', {}).items()}
         self.freq_phases = {float(k): float(v) for k, v in data.get('freq_phases', {}).items()}
         self.freq_fourier = {float(k): [float(c) for c in v] for k, v in data.get('freq_fourier', {}).items()}

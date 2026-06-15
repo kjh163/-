@@ -50,10 +50,11 @@ class RAGManager:
             # 在后台线程提前加载模型 + 跑一次预热推理，
             # 这样主线程后续调用 encode 不会卡 UI，也不会因跨线程状态崩溃
             print("[manager] 后台加载嵌入模型...", file=sys.stderr, flush=True)
-            self.embedding_service._load_model()
-            print("[manager] 预热推理...", file=sys.stderr, flush=True)
-            _ = self.embedding_service.get_embedding("预热")
-            print("[manager] 嵌入模型就绪", file=sys.stderr, flush=True)
+            try:
+                self.embedding_service._load_model()
+                print("[manager] 嵌入模型就绪", file=sys.stderr, flush=True)
+            except Exception as e:
+                print(f"[manager] 模型加载失败（RAG 不可用）: {e}", file=sys.stderr, flush=True)
             if not self._loaded_index:
                 print("[manager] 加载已有索引...", file=sys.stderr, flush=True)
                 self._load_index()
