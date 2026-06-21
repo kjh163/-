@@ -162,49 +162,54 @@ D:\3/
 
 > 1.5~2.5kHz 全频段插值平均 R² = 0.855，74% 测试 <10mm 误差
 
-## RAG 知识库管理
+## RAG 知识库管理（面向管理员）
+
+程序面向终端用户，RAG 知识库的后台管理通过文件操作完成，无需在程序界面操作。
 
 ### 添加文档
 
-将 PDF 或 JSONL 文件放入项目目录后，在程序 AI 助手界面点击「管理 RAG」→「添加文档」→ 选择文件即可自动解析并索引。
+将 PDF 或 JSONL 文件放入 `dataset/` 目录，程序启动时自动加载并索引。无需手动操作。
 
 #### JSONL 格式（QA 对）
 
-每行一个 JSON 对象，格式为：
+每行一个 JSON 对象：
 ```json
 {"prompt": "声速公式是什么？", "response": "v = 331.3 + 0.606 × T (m/s)"}
 ```
 
-文件放在 `dataset/` 目录下，程序启动后自动加载。
-
 #### PDF 格式
 
-支持中文 PDF，自动提取文本并按 500 字分段索引。放在任意目录，通过管理界面手动添加。
+支持中文 PDF，自动提取文本并按 500 字分段索引。
 
 ### 重建索引
 
-修改 `rag.json` 配置后（如更换嵌入模型、调整分段大小），需重建索引：
-
+如果修改了 `config/rag.json` 或替换了 `dataset/` 中的文件，删除以下缓存后重启即可自动重建：
 ```
-管理界面 → 「重建索引」
+data/rag_index.faiss
+data/rag_index.pkl
+data/rag_index.cache.pkl
 ```
-
-或删除 `data/rag_index.*` 三个文件后重启程序，会自动重建。
 
 ### 配置说明 (`config/rag.json`)
 
 ```json
 {
-  "embedding_model": "all-MiniLM-L6-v2",  // 嵌入模型（sentence-transformers）
-  "index_type": "IndexFlatIP",             // FAISS 索引类型
-  "chunk_size": 500,                       // 文档分段大小（字符数）
-  "top_k": 3                               // 检索返回的 Top-K 片段数
+  "embedding_model": "all-MiniLM-L6-v2",
+  "index_type": "IndexFlatIP",
+  "chunk_size": 500,
+  "top_k": 3
 }
 ```
 
+| 参数 | 说明 | 默认值 |
+|------|------|--------|
+| `embedding_model` | sentence-transformers 嵌入模型 | `all-MiniLM-L6-v2` |
+| `chunk_size` | 文档分段大小（字符数） | 500 |
+| `top_k` | 检索返回片段数 | 3 |
+
 ### 离线使用
 
-首次运行需联网下载嵌入模型（约 90MB），之后自动使用 `data/huggingface_cache/` 中的离线缓存，无需再次联网。
+首次运行需联网下载嵌入模型（约 90MB），之后自动使用 `data/huggingface_cache/` 离线缓存。
 
 ## 上传到 GitHub
 
