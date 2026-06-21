@@ -18,5 +18,9 @@
   {
     "path": "C:\\Users\\ZhuanZ\\AppData\\Local\\Temp\\tmpqh9cy_64.jsonl",
     "type": "jsonl"
+  },
+  {
+    "path": "d:\\3\\dataset\\sft_data.jsonl",
+    "type": "jsonl"
   }
 ]

@@ -188,7 +188,7 @@ class ExperimentReportDialog(QDialog):
     """实验报告对话框"""
 
     def __init__(self, parent=None, distance_data=None, voice_data=None,
-                 fit_result=None, freq_khz=4.0, speed=128, correction=0.008,
+                 fit_result=None, freq_khz=1.5, speed=128, correction=0.008,
                  init_read_error_count=0, did_refresh=False, temp_freq_records=None,
                  min_point_reading=0.0, init_reading=121.70, temperature=30.0):
         super().__init__(parent)

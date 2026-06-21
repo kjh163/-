@@ -199,11 +199,11 @@ class PreviewWindow(QMainWindow):
         widget = QWidget()
         widget.setStyleSheet("QWidget { background-color: #22262e; }")
         layout = QVBoxLayout(widget)
-        layout.setContentsMargins(4, 2, 4, 2)
-        layout.setSpacing(3)
+        layout.setContentsMargins(4, 0, 4, 0)
+        layout.setSpacing(1)
 
         # ── 端口 ──
-        r0 = QHBoxLayout(); r0.setSpacing(4)
+        r0 = QHBoxLayout(); r0.setSpacing(2)
         port_lbl = QLabel("端口")
         port_lbl.setFixedWidth(42)
         r0.addWidget(port_lbl)
@@ -219,7 +219,7 @@ class PreviewWindow(QMainWindow):
         # ── 修正值 ──
         r1 = QHBoxLayout(); r1.setSpacing(4)
         corr_lbl = QLabel("修正值")
-        corr_lbl.setFixedWidth(42)
+        corr_lbl.setFixedWidth(56)
         r1.addWidget(corr_lbl)
         self.corr_input = QLineEdit("0.00864")
         self.corr_input.setFixedWidth(100)
@@ -232,7 +232,7 @@ class PreviewWindow(QMainWindow):
         # ── 初始读数 ──
         r2 = QHBoxLayout(); r2.setSpacing(4)
         init_lbl = QLabel("初始读数")
-        init_lbl.setFixedWidth(42)
+        init_lbl.setFixedWidth(56)
         r2.addWidget(init_lbl)
         self.init_read_input = QLineEdit("121.70")
         self.init_read_input.setFixedWidth(100)
@@ -329,7 +329,7 @@ class PreviewWindow(QMainWindow):
 
         self.freq_input = QDoubleSpinBox()
         self.freq_input.setRange(0.1, 100.0)
-        self.freq_input.setValue(4.0)
+        self.freq_input.setValue(1.5)
         self.freq_input.setDecimals(1)
         self.freq_input.setSingleStep(0.1)
         self.freq_input.setButtonSymbols(QAbstractSpinBox.NoButtons)
@@ -496,8 +496,8 @@ class PreviewWindow(QMainWindow):
         # ── 控制面板 ──
         ctrl_group = QGroupBox("控制面板")
         ctrl_layout = QVBoxLayout(ctrl_group)
-        ctrl_layout.setContentsMargins(8, 10, 8, 6)
-        ctrl_layout.setSpacing(6)
+        ctrl_layout.setContentsMargins(6, 6, 6, 4)
+        ctrl_layout.setSpacing(3)
 
         # 方向切换按钮（点击翻转）
         row1 = QHBoxLayout()
@@ -576,6 +576,50 @@ class PreviewWindow(QMainWindow):
         row4.addWidget(self.stop_measure_btn)
 
         ctrl_layout.addLayout(row4)
+
+        # 寻找极小值点 + 上一个/下一个
+        row6 = QHBoxLayout()
+        row6.setSpacing(4)
+
+        self.find_min_btn = QPushButton("寻找极小值点")
+        self.find_min_btn.setMinimumHeight(28)
+        self.find_min_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #1e2a3a;
+                border: 1px solid #4a6a9a;
+                color: #a0c0e0;
+                font-weight: bold;
+                font-size: 11px;
+            }
+            QPushButton:hover { border-color: #c0d0f0; color: #c0d0f0; }
+        """)
+        self.find_min_btn.clicked.connect(self._find_min_point)
+        row6.addWidget(self.find_min_btn)
+        ctrl_layout.addLayout(row6)
+
+        row7 = QHBoxLayout()
+        row7.setSpacing(4)
+
+        self.prev_min_btn = QPushButton("上一个")
+        self.prev_min_btn.setMinimumHeight(26)
+        self.prev_min_btn.clicked.connect(self._prev_min_point)
+        row7.addWidget(self.prev_min_btn)
+
+        self.next_min_btn = QPushButton("下一个")
+        self.next_min_btn.setMinimumHeight(26)
+        self.next_min_btn.clicked.connect(self._next_min_point)
+        row7.addWidget(self.next_min_btn)
+
+        ctrl_layout.addLayout(row7)
+
+        self._min_points_list = []  # 所有极小值点位置(cm)
+        self._current_min_index = -1  # 当前选中的极小值点索引
+
+        # 小车移动到极小值点
+        self._move_target_cm = None  # 目标距离(cm)
+        self._move_timer = QTimer(self)
+        self._move_timer.timeout.connect(self._check_move_arrival)
+        self._move_timer.setInterval(200)  # 每200ms检查一次
 
         # 定时急停
         row5 = QHBoxLayout()
@@ -1190,6 +1234,135 @@ class PreviewWindow(QMainWindow):
         self._did_refresh = True
         self._log("[操作] 初始读数已恢复出厂设置 121.70mm")
 
+    # ═══ 极小值点定位 ═══
+
+    def _find_min_point(self):
+        """寻找极小值点：从拟合曲线中找所有谷底，定位最近的一个"""
+        if not self.fit_result or len(self.distance_data) < 5:
+            self._log("[系统] 请先完成一次拟合后再寻找极小值点")
+            return
+
+        import numpy as np
+        from scipy import signal as scipy_signal
+
+        # 从拟合曲线中找谷底
+        plot_x = np.array(self.fit_result.get('plot_x', []))
+        plot_y = np.array(self.fit_result.get('plot_y', []))
+        if len(plot_x) < 5:
+            self._log("[系统] 拟合数据不足")
+            return
+
+        valley_idx, _ = scipy_signal.find_peaks(-plot_y, distance=5)
+        if len(valley_idx) == 0:
+            self._log("[系统] 未检测到极小值点")
+            return
+
+        self._min_points_list = list(plot_x[valley_idx])
+        self._current_min_index = -1
+
+        # 找到最近当前位置的极小值点
+        current_dist = self.distance_data[-1] if self.distance_data else 0
+        nearest_idx = int(np.argmin(np.abs(np.array(self._min_points_list) - current_dist)))
+        self._current_min_index = nearest_idx
+
+        # 更新输入框（cm -> mm + 初始读数）
+        self._update_min_point_display()
+
+        # 记录3次读数（使用当前极小值点值）
+        if hasattr(self, 'min_point_input'):
+            val = self.min_point_input.value()
+            self._min_point_readings = [val, val, val]
+
+        self._log(f"[操作] 找到 {len(self._min_points_list)} 个极小值点，"
+                  f"当前第 {nearest_idx+1} 个，距离={self._min_points_list[nearest_idx]:.2f}cm")
+        self._move_to_target()
+
+    def _update_min_point_display(self):
+        """更新极小值点读数输入框"""
+        if self._current_min_index < 0 or self._current_min_index >= len(self._min_points_list):
+            return
+
+        min_cm = self._min_points_list[self._current_min_index]
+        try:
+            init_read = float(self.init_read_input.text())
+        except (ValueError, AttributeError):
+            init_read = 121.70
+        min_mm = min_cm * 10.0 + init_read
+
+        if hasattr(self, 'min_point_input'):
+            self.min_point_input.setValue(round(min_mm, 1))
+        self._log(f"[极小值] 位置={min_mm:.1f}mm (距离{min_cm:.2f}cm + 初始读数{init_read:.1f}mm)")
+
+    def _prev_min_point(self):
+        """上一个极小值点：更新显示并控制小车移动到该位置"""
+        if not self._min_points_list:
+            self._find_min_point()
+            return
+        self._current_min_index = (self._current_min_index - 1) % len(self._min_points_list)
+        self._update_min_point_display()
+        if hasattr(self, 'min_point_input'):
+            self._min_point_readings.append(self.min_point_input.value())
+        self._log(f"[极小值] 上一个 → 第 {self._current_min_index+1}/{len(self._min_points_list)} 个")
+        self._move_to_target()
+
+    def _next_min_point(self):
+        """下一个极小值点：更新显示并控制小车移动到该位置"""
+        if not self._min_points_list:
+            self._find_min_point()
+            return
+        self._current_min_index = (self._current_min_index + 1) % len(self._min_points_list)
+        self._update_min_point_display()
+        if hasattr(self, 'min_point_input'):
+            self._min_point_readings.append(self.min_point_input.value())
+        self._log(f"[极小值] 下一个 → 第 {self._current_min_index+1}/{len(self._min_points_list)} 个")
+        self._move_to_target()
+
+    def _move_to_target(self):
+        """控制小车移动到当前选中的极小值点"""
+        if self._current_min_index < 0 or self._current_min_index >= len(self._min_points_list):
+            return
+        if not self.serial_protocol.is_connected:
+            self._log("[极小值] 串口未连接，无法移动小车")
+            return
+
+        target_cm = self._min_points_list[self._current_min_index]
+        current_cm = self.distance_data[-1] if self.distance_data else 0
+
+        # 判断方向
+        if target_cm > current_cm:
+            direction = 1  # 前进
+        else:
+            direction = 0  # 后退
+
+        self._move_target_cm = target_cm
+        self._log(f"[极小值] 移动小车: {current_cm:.2f}cm → {target_cm:.2f}cm (方向={'前进' if direction else '后退'})")
+
+        # 发送控制命令
+        self._send_control(direction)
+        # 开始检查到达
+        self._move_timer.start()
+
+    def _check_move_arrival(self):
+        """检查小车是否到达目标极小值点"""
+        if self._move_target_cm is None or not self.distance_data:
+            self._move_timer.stop()
+            return
+
+        current_cm = self.distance_data[-1]
+        diff = abs(current_cm - self._move_target_cm)
+
+        if diff < 0.3:  # 3mm内视为到达
+            self._log(f"[极小值] 小车到达目标 {self._move_target_cm:.2f}cm (偏差{diff*10:.1f}mm)")
+            self._move_timer.stop()
+            self._move_target_cm = None
+            # 停止移动
+            self._send_estop()
+
+            # 更新读数
+            self._update_min_point_display()
+            if hasattr(self, 'min_point_input'):
+                self._min_point_readings.append(self.min_point_input.value())
+
     # ═══ AI 回调 ═══
 
     def _on_ai_token(self, token: str):
@@ -1301,6 +1474,10 @@ class PreviewWindow(QMainWindow):
         # 停止定时急停
         self._stop_auto_estop_timer()
 
+        # 停止极小值点移动定时器
+        if hasattr(self, '_move_timer') and self._move_timer.isActive():
+            self._move_timer.stop()
+
         # 断开串口
         if self.serial_protocol.is_connected:
             self.serial_protocol.disconnect()
@@ -1390,7 +1567,7 @@ class PreviewWindow(QMainWindow):
 
     def _open_report(self):
         """打开实验报告对话框"""
-        freq_khz = self.freq_input.value() if hasattr(self, 'freq_input') else 4.0
+        freq_khz = self.freq_input.value() if hasattr(self, 'freq_input') else 1.5
         speed = self.speed_input.value() if hasattr(self, 'speed_input') else 128
         correction = float(self.corr_input.text()) if hasattr(self, 'corr_input') else 0.008
         init_reading = float(self.init_read_input.text()) if hasattr(self, 'init_read_input') else 121.70
