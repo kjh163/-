@@ -104,6 +104,12 @@ class PreviewWindow(QMainWindow):
         self._last_voice_db = None  # 上一次声压值，用于合并相同声压的点
         self._initializing = True  # UI 初始化期间，跳过自动连接
 
+        # 实验评分跟踪
+        self._init_read_error_count = 0   # 初始读数错误次数
+        self._temp_freq_records = []       # [(temp, freq_khz), ...] 每次变更记录
+        self._did_refresh = False          # 是否已刷新恢复出厂设置
+        self._min_point_readings = []      # 极小值点读数记录 (mm)
+
 
         # 下位机响应跟踪
         self._waiting_response = False
@@ -139,25 +145,40 @@ class PreviewWindow(QMainWindow):
         main_layout.setContentsMargins(4, 4, 4, 4)
         main_layout.setSpacing(2)
 
-        # ═══ 顶部状态栏 ═══
-        main_layout.addWidget(self._create_status_bar())
+        # ═══ 左列：串口参数(上) + 控制面板(下)，等宽等高 ═══
+        left_col = QSplitter(Qt.Vertical)
+        left_col.setHandleWidth(2)
+        left_col.addWidget(self._create_serial_panel())
+        left_col.addWidget(self._create_control_panel())
+        left_col.setSizes([300, 400])
 
-        # ═══ 中部 ═══
-        middle = QSplitter(Qt.Horizontal)
-        middle.setHandleWidth(2)
-        middle.addWidget(self._create_chart_panel())
-        middle.addWidget(self._create_realtime_panel())
-        middle.setSizes([540, 210])
-        main_layout.addWidget(middle, stretch=1)
+        # ═══ 右列：波形图(上，较高) + AI助手(下，较矮) ═══
+        right_col = QSplitter(Qt.Vertical)
+        right_col.setHandleWidth(2)
+        right_col.addWidget(self._create_chart_panel())
+        right_col.addWidget(self._create_ai_panel())
+        right_col.setSizes([500, 250])
 
-        # ═══ 底部 ═══
-        bottom = QSplitter(Qt.Horizontal)
-        bottom.setHandleWidth(2)
-        bottom.addWidget(self._create_control_panel())
-        bottom.addWidget(self._create_data_panel())
-        bottom.addWidget(self._create_ai_panel())
-        bottom.setSizes([160, 360, 420])
-        main_layout.addWidget(bottom, stretch=4)
+        # ═══ 主布局：左列 + 右列 ═══
+        main_splitter = QSplitter(Qt.Horizontal)
+        main_splitter.setHandleWidth(2)
+        main_splitter.addWidget(left_col)
+        main_splitter.addWidget(right_col)
+        main_splitter.setSizes([240, 800])
+        main_layout.addWidget(main_splitter)
+
+        # 波形模型管理器（创建于 chart_panel 之后，供拟合使用）
+        self.waveform_model_manager = WaveformModelManager()
+        self.waveform_model_ui = WaveformModelUI(self.waveform_model_manager)
+
+        # 后台数据面板（realtime_cards / data_table 仍被代码引用，但不加入主布局）
+        self._realtime_panel = self._create_realtime_panel()
+        self._data_panel = self._create_data_panel()
+
+        # 波特率默认 115200（不再显示输入框）
+        from PyQt5.QtWidgets import QComboBox as _QCB
+        self.baud_combo = _QCB()
+        self.baud_combo.addItem("115200")
 
         # 配置文件路径
         self._config_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "config", "app.json")
@@ -173,69 +194,184 @@ class PreviewWindow(QMainWindow):
         # 启动后自动加载 dataset 目录到 RAG
         QTimer.singleShot(1000, self._auto_load_rag)
 
-    def _create_status_bar(self) -> QWidget:
-        """顶部状态栏"""
-        frame = QFrame()
-        frame.setStyleSheet("QFrame { background-color: #22262e; border: 1px solid #2d323a; border-radius: 4px; }")
-        layout = QHBoxLayout(frame)
-        layout.setContentsMargins(10, 6, 10, 6)
-        layout.setSpacing(12)
+    def _create_serial_panel(self) -> QWidget:
+        """左上角串口参数区（无标题）"""
+        widget = QWidget()
+        widget.setStyleSheet("QWidget { background-color: #22262e; }")
+        layout = QVBoxLayout(widget)
+        layout.setContentsMargins(4, 2, 4, 2)
+        layout.setSpacing(3)
 
-        # 端口
+        # ── 端口 ──
+        r0 = QHBoxLayout(); r0.setSpacing(4)
         port_lbl = QLabel("端口")
-        layout.addWidget(port_lbl)
-
+        port_lbl.setFixedWidth(42)
+        r0.addWidget(port_lbl)
         self.port_combo = QComboBox()
-        self.port_combo.addItems(["COM3", "COM6", "COM9", "COM10"])
+        self.port_combo.addItems(["COM3", "COM4", "COM6", "COM9", "COM10"])
         self.port_combo.setCurrentText("COM9")
-        self.port_combo.setFixedWidth(90)
+        self.port_combo.setFixedWidth(100)
         self.port_combo.currentTextChanged.connect(self._on_port_changed)
-        layout.addWidget(self.port_combo)
+        r0.addWidget(self.port_combo)
+        r0.addStretch()
+        layout.addLayout(r0)
 
-        # 波特率
-        baud_lbl = QLabel("波特率")
-        layout.addWidget(baud_lbl)
+        # ── 修正值 ──
+        r1 = QHBoxLayout(); r1.setSpacing(4)
+        corr_lbl = QLabel("修正值")
+        corr_lbl.setFixedWidth(42)
+        r1.addWidget(corr_lbl)
+        self.corr_input = QLineEdit("0.00864")
+        self.corr_input.setFixedWidth(100)
+        self.corr_input.setAlignment(Qt.AlignCenter)
+        self.corr_input.editingFinished.connect(self._on_correction_changed)
+        r1.addWidget(self.corr_input)
+        r1.addStretch()
+        layout.addLayout(r1)
 
-        self.baud_combo = QComboBox()
-        self.baud_combo.addItems(["9600", "19200", "38400", "57600", "115200"])
-        self.baud_combo.setCurrentText("115200")
-        self.baud_combo.setFixedWidth(85)
-        self.baud_combo.currentTextChanged.connect(self._on_baud_changed)
-        layout.addWidget(self.baud_combo)
+        # ── 初始读数 ──
+        r2 = QHBoxLayout(); r2.setSpacing(4)
+        init_lbl = QLabel("初始读数")
+        init_lbl.setFixedWidth(42)
+        r2.addWidget(init_lbl)
+        self.init_read_input = QLineEdit("121.70")
+        self.init_read_input.setFixedWidth(100)
+        self.init_read_input.setAlignment(Qt.AlignCenter)
+        self.init_read_input.setToolTip("标准值 121.70mm，偏离超过 20mm 无法输入")
+        self.init_read_input.editingFinished.connect(self._on_init_reading_changed)
+        r2.addWidget(self.init_read_input)
+        r2.addStretch()
+        layout.addLayout(r2)
 
-        # 连接/断开按钮
+        # ── 连接行：重新连接 + 状态 ──
+        r3 = QHBoxLayout(); r3.setSpacing(6)
         self.connect_btn = QPushButton("重新连接")
         self.connect_btn.setObjectName("connect_btn")
         self.connect_btn.setFixedWidth(76)
         self.connect_btn.clicked.connect(self._toggle_connection)
-        layout.addWidget(self.connect_btn)
-
-        # 状态
+        r3.addWidget(self.connect_btn)
         self.status_label = QLabel("● 未连接")
         self.status_label.setStyleSheet("color: #80868e;")
-        layout.addWidget(self.status_label)
+        r3.addWidget(self.status_label)
+        r3.addStretch()
+        layout.addLayout(r3)
 
-        layout.addStretch()
-
-        # 修正值
-        corr_lbl = QLabel("修正值")
-        layout.addWidget(corr_lbl)
-
-        self.corr_input = QLineEdit("0.008")
-        self.corr_input.setFixedWidth(80)
-        self.corr_input.setAlignment(Qt.AlignCenter)
-        self.corr_input.editingFinished.connect(self._on_correction_changed)
-        layout.addWidget(self.corr_input)
-
-        # 按钮
-        clear_btn = QPushButton("清空缓冲")
-        clear_btn.setFixedWidth(80)
+        # ── 按钮行：刷新 + 清空缓存 ──
+        r4 = QHBoxLayout(); r4.setSpacing(4)
+        refresh_btn = QPushButton("刷新")
+        refresh_btn.setFixedWidth(52)
+        refresh_btn.clicked.connect(self._refresh_init_reading)
+        r4.addWidget(refresh_btn)
+        clear_btn = QPushButton("清空缓存")
+        clear_btn.setFixedWidth(100)
         clear_btn.clicked.connect(self._clear_buffer)
-        layout.addWidget(clear_btn)
+        r4.addWidget(clear_btn)
+        r4.addStretch()
+        layout.addLayout(r4)
 
-        # 实验报告按钮（右上角）
-        report_btn = QPushButton("实验报告")
+        return widget
+
+    def _create_chart_panel(self) -> QWidget:
+        """右上角：波形图 + 参数输入（温度/频率/极小值点读数/生成报告）"""
+        widget = QWidget()
+        widget.setStyleSheet("QWidget { background-color: #1a1d23; }")
+        layout = QVBoxLayout(widget)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(4)
+
+        # ── 图表 ──
+        plt.rcParams['font.sans-serif'] = ['SimHei', 'Microsoft YaHei']
+        plt.rcParams['axes.unicode_minus'] = False
+
+        self.figure = Figure(figsize=(6, 4), dpi=100, facecolor='#1a1d23')
+        self.canvas = FigureCanvas(self.figure)
+        self.canvas.setStyleSheet("background-color: #1a1d23;")
+        layout.addWidget(self.canvas, stretch=1)
+
+        self.ax = self.figure.add_subplot(111, facecolor='#1e2128')
+        self.ax.set_xlabel("距离 (mm)", color='#80868e', fontsize=8, labelpad=0)
+        self.ax.set_ylabel("声压 (dB)", color='#80868e', fontsize=8)
+        self.ax.set_title("声压-距离曲线", color='#c0c5ce', fontsize=8, pad=8)
+        self.ax.tick_params(colors='#5a5f67', labelsize=9)
+        self.ax.grid(True, alpha=0.15, color='#363b44')
+        for spine in self.ax.spines.values():
+            spine.set_color('#2d323a')
+
+        self.figure.tight_layout()
+        self.canvas.draw()
+
+        # ── 参数输入行1：温度 + 频率 ──
+        param_row1 = QHBoxLayout(); param_row1.setSpacing(6)
+        param_row1.setContentsMargins(8, 0, 0, 0)
+
+        temp_lbl = QLabel("温度")
+        temp_lbl.setFixedWidth(28)
+        param_row1.addWidget(temp_lbl)
+
+        self.temp_input = QDoubleSpinBox()
+        self.temp_input.setRange(0.0, 100.0)
+        self.temp_input.setValue(30.0)
+        self.temp_input.setDecimals(1)
+        self.temp_input.setSingleStep(0.1)
+        self.temp_input.setButtonSymbols(QAbstractSpinBox.NoButtons)
+        self.temp_input.setFixedHeight(24)
+        self.temp_input.setFixedWidth(52)
+        param_row1.addWidget(self.temp_input)
+
+        temp_unit = QLabel("°C")
+        temp_unit.setFixedWidth(20)
+        temp_unit.setStyleSheet("color: #80868e; font-size: 11px;")
+        param_row1.addWidget(temp_unit)
+
+        freq_lbl = QLabel("频率")
+        freq_lbl.setFixedWidth(28)
+        param_row1.addWidget(freq_lbl)
+
+        self.freq_input = QDoubleSpinBox()
+        self.freq_input.setRange(0.1, 100.0)
+        self.freq_input.setValue(4.0)
+        self.freq_input.setDecimals(1)
+        self.freq_input.setSingleStep(0.1)
+        self.freq_input.setButtonSymbols(QAbstractSpinBox.NoButtons)
+        self.freq_input.setFixedHeight(24)
+        self.freq_input.setFixedWidth(52)
+        param_row1.addWidget(self.freq_input)
+
+        freq_unit = QLabel("kHz")
+        freq_unit.setFixedWidth(24)
+        freq_unit.setStyleSheet("color: #80868e; font-size: 11px;")
+        param_row1.addWidget(freq_unit)
+
+        param_row1.addStretch()
+        layout.addLayout(param_row1)
+
+        # ── 参数输入行2：极小值点读数 + 生成报告 ──
+        param_row2 = QHBoxLayout(); param_row2.setSpacing(6)
+        param_row2.setContentsMargins(8, 0, 0, 0)
+
+        min_lbl = QLabel("极小值点读数")
+        min_lbl.setFixedWidth(70)
+        param_row2.addWidget(min_lbl)
+
+        self.min_point_input = QDoubleSpinBox()
+        self.min_point_input.setRange(0.0, 999.9)
+        self.min_point_input.setDecimals(1)
+        self.min_point_input.setButtonSymbols(QAbstractSpinBox.NoButtons)
+        self.min_point_input.setFixedWidth(62)
+        self.min_point_input.setFixedHeight(24)
+        self.min_point_input.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        param_row2.addWidget(self.min_point_input)
+
+        min_unit = QLabel("mm")
+        min_unit.setFixedWidth(20)
+        min_unit.setStyleSheet("color: #80868e; font-size: 11px;")
+        param_row2.addWidget(min_unit)
+
+        param_row2.addStretch()
+
+        report_btn = QPushButton("生成报告")
         report_btn.setFixedWidth(72)
+        report_btn.setFixedHeight(24)
         report_btn.setStyleSheet("""
             QPushButton {
                 background-color: #3d3520;
@@ -248,37 +384,11 @@ class PreviewWindow(QMainWindow):
             QPushButton:hover { background-color: #4d4530; }
         """)
         report_btn.clicked.connect(self._open_report)
-        layout.addWidget(report_btn)
+        param_row2.addWidget(report_btn)
 
-        return frame
+        layout.addLayout(param_row2)
 
-    def _create_chart_panel(self) -> QGroupBox:
-        """波形图"""
-        group = QGroupBox("实时波形")
-        layout = QVBoxLayout(group)
-        layout.setContentsMargins(6, 6, 6, 6)
-
-        plt.rcParams['font.sans-serif'] = ['SimHei', 'Microsoft YaHei']
-        plt.rcParams['axes.unicode_minus'] = False
-
-        self.figure = Figure(figsize=(5, 3), dpi=100, facecolor='#1a1d23')
-        self.canvas = FigureCanvas(self.figure)
-        self.canvas.setStyleSheet("background-color: #1a1d23;")
-        layout.addWidget(self.canvas)
-
-        self.ax = self.figure.add_subplot(111, facecolor='#1e2128')
-        self.ax.set_xlabel("距离 (cm)", color='#80868e', fontsize=8,labelpad=0)
-        self.ax.set_ylabel("声压 (dB)", color='#80868e', fontsize=8)
-        self.ax.set_title("声压-距离曲线", color='#c0c5ce', fontsize=8, pad=8)
-        self.ax.tick_params(colors='#5a5f67', labelsize=9)
-        self.ax.grid(True, alpha=0.15, color='#363b44')
-        for spine in self.ax.spines.values():
-            spine.set_color('#2d323a')
-
-        self.figure.tight_layout()
-        self.canvas.draw()
-
-        return group
+        return widget
 
     def _create_realtime_panel(self) -> QGroupBox:
         """实时数据"""
@@ -508,17 +618,9 @@ class PreviewWindow(QMainWindow):
 
         layout.addWidget(ctrl_group)
 
-        # ── 日志 ──
-        log_group = QGroupBox("通信日志")
-        log_layout = QVBoxLayout(log_group)
-        log_layout.setContentsMargins(6, 6, 6, 6)
-
+        # 隐藏日志控件（_log 方法仍需要）
         self.log_text = QTextEdit()
         self.log_text.setReadOnly(True)
-        self.log_text.setStyleSheet("font-size: 10px; color: #6a6f77;")
-        log_layout.addWidget(self.log_text)
-
-        layout.addWidget(log_group, stretch=1)
 
         return widget
 
@@ -570,146 +672,40 @@ class PreviewWindow(QMainWindow):
 
         layout.addWidget(data_group, stretch=3)
 
-        # ── 模型预测 ──
-        model_group = QGroupBox("模型预测")
-        model_layout = QVBoxLayout(model_group)
-        model_layout.setContentsMargins(6, 8, 6, 4)
-        model_layout.setSpacing(3)
-
-        # 频率 + 温度 + 拟合 + 导入
-        r1 = QHBoxLayout()
-        r1.setSpacing(4)
-        r1.addWidget(self._make_label("频率"))
-
-        self.freq_input = QDoubleSpinBox()
-        self.freq_input.setRange(0.1, 100.0)
-        self.freq_input.setValue(4.0)
-        self.freq_input.setDecimals(1)
-        self.freq_input.setSingleStep(0.5)
-        self.freq_input.setSuffix(" kHz")
-        self.freq_input.setButtonSymbols(QAbstractSpinBox.NoButtons)
-        self.freq_input.setFixedHeight(22)
-        self.freq_input.setFixedWidth(68)
-        self.freq_input.setStyleSheet("""
-            QDoubleSpinBox {
-                background-color: #000000;
-                border: 1px solid #363b44;
-                border-radius: 3px;
-                color: #c0c5ce;
-                font-size: 11px;
-                padding: 1px 4px;
-            }
-            QDoubleSpinBox:focus { border-color: #e8b44a; }
-        """)
-        r1.addWidget(self.freq_input)
-
-        r1.addWidget(self._make_label("温度"))
-
-        self.temp_input = QDoubleSpinBox()
-        self.temp_input.setRange(0.0, 100.0)
-        self.temp_input.setValue(30.0)
-        self.temp_input.setDecimals(1)
-        self.temp_input.setSingleStep(0.1)
-        self.temp_input.setSuffix("°C")
-        self.temp_input.setButtonSymbols(QAbstractSpinBox.NoButtons)
-        self.temp_input.setFixedHeight(22)
-        self.temp_input.setFixedWidth(62)
-        self.temp_input.setStyleSheet("""
-            QDoubleSpinBox {
-                background-color: #000000;
-                border: 1px solid #363b44;
-                border-radius: 3px;
-                color: #c0c5ce;
-                font-size: 11px;
-                padding: 1px 4px;
-            }
-            QDoubleSpinBox:focus { border-color: #e8b44a; }
-        """)
-        r1.addWidget(self.temp_input)
-
-        fit_btn = QPushButton("拟合波形")
-        fit_btn.setFixedHeight(22)
-        fit_btn.setStyleSheet("font-size: 11px; padding: 2px 8px;")
-        fit_btn.clicked.connect(self._fit_waveform)
-        r1.addWidget(fit_btn, stretch=1)
-
-        model_layout.addLayout(r1)
-
-        # 波形模型管理器 + UI
-        self.waveform_model_manager = WaveformModelManager()
-
-        self.waveform_model_ui = WaveformModelUI(self.waveform_model_manager)
-        model_layout.addWidget(self.waveform_model_ui)
-
-        layout.addWidget(model_group)
-
         return widget
 
     def _create_ai_panel(self) -> QGroupBox:
-        """AI 助手（RAG 区域限高，展开不影响外部布局）"""
+        """右下角：AI 分析助手（聊天框左 + 按钮右）"""
         group = QGroupBox("AI 分析助手")
-        layout = QVBoxLayout(group)
-        layout.setContentsMargins(8, 6, 8, 6)
-        layout.setSpacing(4)
+        outer = QHBoxLayout(group)
+        outer.setContentsMargins(6, 6, 6, 6)
+        outer.setSpacing(6)
 
-        # 快捷按钮
-        btn_row = QHBoxLayout()
-        btn_row.setSpacing(3)
+        # ── 左侧：聊天区域 ──
+        left = QVBoxLayout()
+        left.setSpacing(4)
 
-        analyze_btn = QPushButton("分析波形")
-        analyze_btn.setFixedHeight(22)
-        analyze_btn.setStyleSheet("font-size:11px;")
-        analyze_btn.clicked.connect(self._quick_analyze)
-        btn_row.addWidget(analyze_btn)
-
-        plan_btn = QPushButton("生成计划")
-        plan_btn.setFixedHeight(22)
-        plan_btn.setStyleSheet("font-size:11px;")
-        plan_btn.clicked.connect(self._quick_generate_plan)
-        btn_row.addWidget(plan_btn)
-
-        layout.addLayout(btn_row)
-
-        # 执行计划（放在聊天框上方）
-        self.exec_plan_btn = QPushButton("执行计划")
-        self.exec_plan_btn.setFixedHeight(28)
-        self.exec_plan_btn.setEnabled(False)
-        self.exec_plan_btn.setStyleSheet("""
-            QPushButton {
-                background-color: #1e3a2a;
-                border: 1px solid #3a8a5a;
-                color: #5ac87a;
-                font-weight: 600;
-            }
-            QPushButton:hover { background-color: #2a4a3a; }
-            QPushButton:disabled { background-color: #1e2128; border-color: #2d323a; color: #4a4f57; }
-        """)
-        self.exec_plan_btn.clicked.connect(self._execute_current_plan)
-        layout.addWidget(self.exec_plan_btn)
-
-        # RAG 管理器（后台自动加载，无 UI）
-        self.rag_manager = self.ai_thread.rag_manager
-
-        # 聊天显示
         self.chat_display = QTextEdit()
         self.chat_display.setReadOnly(True)
         self.chat_display.setMinimumHeight(120)
         self.chat_display.setStyleSheet("font-size: 11px;")
-        layout.addWidget(self.chat_display, stretch=3)
-
-        # 输入 + 发送
-        input_row = QHBoxLayout()
-        input_row.setSpacing(4)
+        left.addWidget(self.chat_display)
 
         self.input_field = QLineEdit()
         self.input_field.setPlaceholderText("输入指令，例如：将速度调为50...")
         self.input_field.setFixedHeight(24)
         self.input_field.returnPressed.connect(self._send_message)
-        input_row.addWidget(self.input_field)
+        left.addWidget(self.input_field)
+
+        outer.addLayout(left, stretch=1)
+
+        # ── 右侧：按钮（竖向排列） ──
+        right = QVBoxLayout()
+        right.setSpacing(6)
 
         send_btn = QPushButton("发送")
-        send_btn.setFixedWidth(65)
-        send_btn.setFixedHeight(28)
+        send_btn.setFixedWidth(90)
+        send_btn.setFixedHeight(32)
         send_btn.setStyleSheet("""
             QPushButton {
                 background-color: #3d3520;
@@ -720,9 +716,28 @@ class PreviewWindow(QMainWindow):
             QPushButton:hover { background-color: #4d4530; }
         """)
         send_btn.clicked.connect(self._send_message)
-        input_row.addWidget(send_btn)
+        right.addWidget(send_btn)
 
-        layout.addLayout(input_row)
+        analyze_btn = QPushButton("实验智能\n分析")
+        analyze_btn.setFixedWidth(90)
+        analyze_btn.setFixedHeight(48)
+        analyze_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #2a3a5a;
+                border: 1px solid #4a6a9a;
+                color: #a0c0e0;
+                font-weight: 600;
+            }
+            QPushButton:hover { background-color: #3a4a6a; }
+        """)
+        analyze_btn.clicked.connect(self._quick_analyze)
+        right.addWidget(analyze_btn)
+
+        right.addStretch()
+        outer.addLayout(right)
+
+        # RAG 管理器（后台自动加载）
+        self.rag_manager = self.ai_thread.rag_manager
 
         return group
 
@@ -1048,9 +1063,7 @@ class PreviewWindow(QMainWindow):
             try:
                 correction = float(self.corr_input.text())
             except ValueError:
-                correction = 0.008
-            dist_cm = time_s * speed * correction
-            self.distance_data.append(dist_cm)
+                correction = 0.00864
             self.voice_data.append(voice_db)
             self.time_data.append(time_s)
             self._log(f"[RX] 数据 | 距离={dist_cm:.2f}cm, 声压={voice_db:.2f}dB, 时间={time_s:.2f}s")
@@ -1073,7 +1086,7 @@ class PreviewWindow(QMainWindow):
             try:
                 correction = float(self.corr_input.text())
             except ValueError:
-                correction = 0.008
+                correction = 0.00864
             dist_cm = time_s * speed * correction
             self._log(f"[RX] 下位机仍在发送 | 距离={dist_cm:.2f}cm (测量已暂停，数据未记录)")
 
@@ -1131,7 +1144,7 @@ class PreviewWindow(QMainWindow):
             if os.path.exists(self._config_path):
                 with open(self._config_path, 'r', encoding='utf-8') as f:
                     config = json.load(f)
-                correction = config.get("correction", "0.008")
+                correction = config.get("correction", "0.00864")
                 self.corr_input.setText(str(correction))
                 self._log(f"[配置] 已加载修正值: {correction}")
         except Exception:
@@ -1153,6 +1166,29 @@ class PreviewWindow(QMainWindow):
         """修正值输入框编辑完成时保存"""
         self._save_config()
         self._log(f"[配置] 修正值已更新: {self.corr_input.text()}")
+
+    def _on_init_reading_changed(self):
+        """初始读数输入框编辑完成时校验"""
+        STANDARD = 121.70
+        try:
+            val = float(self.init_read_input.text())
+        except ValueError:
+            self._log("[警告] 初始读数格式无效，已恢复标准值 121.70mm")
+            self.init_read_input.setText(f"{STANDARD:.2f}")
+            self._init_read_error_count += 1
+            return
+        if abs(val - STANDARD) > 20.0:
+            self._log(f"[警告] 初始读数 {val:.2f}mm 偏离标准值 {STANDARD:.2f}mm 超过 20mm，已恢复标准值")
+            self.init_read_input.setText(f"{STANDARD:.2f}")
+            self._init_read_error_count += 1
+            return
+        self._log(f"[配置] 初始读数已更新: {val:.2f}mm")
+
+    def _refresh_init_reading(self):
+        """刷新按钮：恢复初始读数为出厂设置 121.70mm"""
+        self.init_read_input.setText("121.70")
+        self._did_refresh = True
+        self._log("[操作] 初始读数已恢复出厂设置 121.70mm")
 
     # ═══ AI 回调 ═══
 
@@ -1277,10 +1313,9 @@ class PreviewWindow(QMainWindow):
             self.chat_display.append("[系统] 没有可执行的计划")
             return
 
-        self.exec_plan_btn.setEnabled(False)
+        if hasattr(self, 'exec_plan_btn'):
+            self.exec_plan_btn.setEnabled(False)
         self._execute_plan_from_chat(self.current_plan)
-
-    def _execute_plan_from_chat(self, plan):
         """从聊天窗口执行计划"""
         try:
             plan_dict = plan if isinstance(plan, dict) else json.loads(plan)
@@ -1308,7 +1343,8 @@ class PreviewWindow(QMainWindow):
         self._plan_timer.stop()
 
         if self._plan_step_index >= len(self._plan_steps):
-            self.exec_plan_btn.setEnabled(True)
+            if hasattr(self, 'exec_plan_btn'):
+                self.exec_plan_btn.setEnabled(True)
             return
 
         step = self._plan_steps[self._plan_step_index]
@@ -1357,6 +1393,9 @@ class PreviewWindow(QMainWindow):
         freq_khz = self.freq_input.value() if hasattr(self, 'freq_input') else 4.0
         speed = self.speed_input.value() if hasattr(self, 'speed_input') else 128
         correction = float(self.corr_input.text()) if hasattr(self, 'corr_input') else 0.008
+        init_reading = float(self.init_read_input.text()) if hasattr(self, 'init_read_input') else 121.70
+        min_point = self.min_point_input.value() if hasattr(self, 'min_point_input') else 0.0
+        temperature = self.temp_input.value() if hasattr(self, 'temp_input') else 30.0
 
         dlg = ExperimentReportDialog(
             self,
@@ -1366,6 +1405,13 @@ class PreviewWindow(QMainWindow):
             freq_khz=freq_khz,
             speed=speed,
             correction=correction,
+            # 评分跟踪数据
+            init_read_error_count=self._init_read_error_count,
+            did_refresh=self._did_refresh,
+            temp_freq_records=self._temp_freq_records,
+            min_point_reading=min_point,
+            init_reading=init_reading,
+            temperature=temperature,
         )
         dlg.exec_()
 
@@ -1618,6 +1664,11 @@ class PreviewWindow(QMainWindow):
         freq_hz = freq_khz * 1000.0
         temperature = self.temp_input.value()
 
+        # 记录温度频率变更（去重：与上次不同才记录）
+        current = (temperature, freq_khz)
+        if not self._temp_freq_records or self._temp_freq_records[-1] != current:
+            self._temp_freq_records.append(current)
+
         # 如果模型已训练，使用模型预测
         if self.waveform_model_manager.trained:
             self._predict_with_model(freq_hz, temperature)
@@ -1667,8 +1718,15 @@ class PreviewWindow(QMainWindow):
         if len(self.distance_data) == 0:
             return
 
-        # 合并连续相同声压的点后绘制
-        mx, my = self._merge_duplicates(self.distance_data, self.voice_data)
+        # 读取初始读数 (mm)
+        try:
+            init_reading = float(self.init_read_input.text())
+        except (ValueError, AttributeError):
+            init_reading = 121.70
+
+        # 合并连续相同声压的点后绘制，横坐标转为 mm（原始 cm × 10 + 初始读数）
+        mx_raw, my = self._merge_duplicates(self.distance_data, self.voice_data)
+        mx = np.array(mx_raw) * 10.0 + init_reading
         self.ax.clear()
         self.ax.scatter(mx, my, c='#4a9eff', s=20, alpha=0.7, label='数据', zorder=5)
 
@@ -1678,7 +1736,8 @@ class PreviewWindow(QMainWindow):
             fdist = fc.get('dist')
             if curve is not None and fdist is not None and len(curve) == len(fdist):
                 freq_khz = fc['freq'] / 1000.0
-                self.ax.plot(fdist, curve, color='#ff6b6b',
+                fdist_mm = np.array(fdist) * 10.0 + init_reading
+                self.ax.plot(fdist_mm, curve, color='#ff6b6b',
                              linewidth=2, linestyle='-', label=f'拟合 {freq_khz:.1f}kHz', zorder=4)
 
         # 标注最高点和最低点（仅在完整模式）
@@ -1689,10 +1748,11 @@ class PreviewWindow(QMainWindow):
             self.ax.scatter([mx[min_idx]], [my[min_idx]], c='#e8b44a', s=80, marker='v', zorder=6, label='最低点')
 
         # 通用样式
-        self.ax.set_xlabel("距离 (cm)", color='#80868e', fontsize=10)
+        self.ax.set_xlabel("距离 (mm)", color='#80868e', fontsize=10)
         self.ax.set_ylabel("声压 (dB)", color='#80868e', fontsize=10)
         self.ax.set_title("声压-距离曲线", color='#c0c5ce', fontsize=11, pad=8)
-        self.ax.xaxis.set_major_formatter(plt.FormatStrFormatter('%.2f'))
+        self.ax.set_box_aspect(0.55)  # 防止横轴延长后图形过扁
+        self.ax.xaxis.set_major_formatter(plt.FormatStrFormatter('%.1f'))
         self.ax.yaxis.set_major_formatter(plt.FormatStrFormatter('%.2f'))
         self.ax.tick_params(colors='#5a5f67', labelsize=9)
         self.ax.grid(True, alpha=0.15, color='#363b44')
@@ -1702,8 +1762,8 @@ class PreviewWindow(QMainWindow):
         if show_markers:
             self.ax.legend(loc='upper right', fontsize=8, facecolor='#22262e',
                            edgecolor='#2d323a', labelcolor='white')
-            self.figure.tight_layout()
 
+        self.figure.tight_layout()
         self.canvas.draw()
         if not show_markers:
             self.canvas.flush_events()

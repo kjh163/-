@@ -62,10 +62,10 @@ class FittingThread:
                 # 加载修正值并调整距离
                 import json as _json, os as _os
                 _cfg = _os.path.join(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))), "config", "app.json")
-                _corr = 0.00835
+                _corr = 0.00864
                 try:
                     with open(_cfg) as _f:
-                        _corr = float(_json.load(_f).get("correction", "0.00837"))
+                        _corr = float(_json.load(_f).get("correction", "0.00864"))
                 except Exception:
                     pass
                 _corr_ratio = _corr / 0.00864  # 新旧修正值比
@@ -257,9 +257,13 @@ class FittingThread:
                             cnn_r2 = 1 - (ss_res / ss_tot) if ss_tot > 0 else 0.0
                             print(f"[拟合调试] 条件CNN R2={cnn_r2:.4f} (T={use_temp}C f={use_freq}Hz)", flush=True)
 
-                            r_squared = cnn_r2 if not np.isnan(cnn_r2) else r_squared
-                            source = f"条件CNN(T={use_temp}C)"
-                            cnn_success = True
+                            if cnn_r2 > 0:
+                                r_squared = cnn_r2 if not np.isnan(cnn_r2) else r_squared
+                                source = f"条件CNN(T={use_temp}C)"
+                                cnn_success = True
+                            else:
+                                print(f"[拟合调试] 条件CNN R2过低({cnn_r2:.2f})，回退到局部模板...", flush=True)
+                                cnn_success = False
                             center = (avg_peak + avg_valley) / 2
                             amplitude = (avg_peak - avg_valley) / 2
                         else:
@@ -307,35 +311,65 @@ class FittingThread:
                         print(f"[拟合调试] CNN拟合失败: {_e}", flush=True)
 
                     if not cnn_success:
-                        print(f"[拟合调试] CNN不可用，切换余弦拟合...", flush=True)
-                        try:
-                            from scipy.optimize import curve_fit
-                            def _cos1(x, c, a1, p, phi1):
-                                return c + a1*np.cos(2*np.pi*x/p + phi1)
-                            c0 = float(np.mean(voltage))
-                            a0 = float(np.std(voltage))
-                            if theoretical_wavelength and theoretical_wavelength > 0:
-                                p0 = theoretical_wavelength / 2.0
-                            else:
-                                p0 = fit_period / 1.03
-                            popt, _ = curve_fit(_cos1, distance, voltage,
-                                                p0=[c0, a0, p0, 0.0], maxfev=5000)
-                            fit_curve = _cos1(distance, *popt)
-                            x_fine = np.linspace(distance[0], distance[-1], max(len(distance)*10, 1000))
-                            fit_curve_fine = _cos1(x_fine, *popt)
-                            fit_period = popt[2]
-                            center = popt[0]
-                            amplitude = abs(popt[1])
-                            avg_peak = center + amplitude
-                            avg_valley = center - amplitude
-                            residuals = voltage - fit_curve
-                            rmse = np.sqrt(np.mean(residuals**2))
-                            ss_res = np.sum(residuals**2)
-                            r_squared = 1 - (ss_res / ss_tot) if ss_tot > 0 else 0.0
-                            source = "余弦拟合(回退)"
-                            print(f"[拟合调试] 余弦拟合 R2={r_squared:.4f}", flush=True)
-                        except Exception as _e:
-                            print(f"[拟合调试] 余弦回退失败: {_e}", flush=True)
+                        # 堆叠当前数据 + 所有同频率CSV的半周期构建模板
+                        print(f"[拟合调试] CNN不可用，尝试堆叠模板...", flush=True)
+                        stacked_template = self._build_stacked_template(
+                            distance, voltage, fit_period, avg_valley, avg_peak,
+                            valley_idx, peak_indices, freq_khz=freq_khz)
+                        full_local = np.concatenate([stacked_template, stacked_template[-2:0:-1]])
+                        mid = len(full_local) // 2
+                        peak_local = np.concatenate([full_local[mid:], full_local[:mid]])
+
+                        local_fit = self._tile_multi_anchor(
+                            distance, peak_local, peak_indices, avg_valley, avg_peak)
+                        x_fine_local = np.linspace(distance[0], distance[-1], max(len(distance)*10, 1000))
+                        local_fit_fine = self._tile_multi_anchor(
+                            x_fine_local, peak_local, peak_indices, avg_valley, avg_peak,
+                            is_fine=True, orig_dist=distance)
+                        loc_res = voltage - local_fit
+                        loc_rmse = np.sqrt(np.mean(loc_res**2))
+                        loc_ss_res = np.sum(loc_res**2)
+                        local_r2 = 1 - (loc_ss_res / ss_tot) if ss_tot > 0 else 0.0
+                        print(f"[拟合调试] 堆叠模板 R2={local_r2:.4f}", flush=True)
+
+                        if local_r2 > 0 and local_r2 > r_squared:
+                            fit_curve = local_fit
+                            fit_curve_fine = local_fit_fine
+                            x_fine = x_fine_local
+                            rmse = loc_rmse
+                            r_squared = local_r2
+                            source = "堆叠模板"
+                            print(f"[拟合调试] 堆叠模板优于回退方案，采用 (R2={local_r2:.4f})", flush=True)
+                        else:
+                            print(f"[拟合调试] 堆叠模板R2不优，切换余弦拟合...", flush=True)
+                            try:
+                                from scipy.optimize import curve_fit
+                                def _cos1(x, c, a1, p, phi1):
+                                    return c + a1*np.cos(2*np.pi*x/p + phi1)
+                                c0 = float(np.mean(voltage))
+                                a0 = float(np.std(voltage))
+                                if theoretical_wavelength and theoretical_wavelength > 0:
+                                    p0 = theoretical_wavelength / 2.0
+                                else:
+                                    p0 = fit_period / 1.03
+                                popt, _ = curve_fit(_cos1, distance, voltage,
+                                                    p0=[c0, a0, p0, 0.0], maxfev=5000)
+                                fit_curve = _cos1(distance, *popt)
+                                x_fine = np.linspace(distance[0], distance[-1], max(len(distance)*10, 1000))
+                                fit_curve_fine = _cos1(x_fine, *popt)
+                                fit_period = popt[2]
+                                center = popt[0]
+                                amplitude = abs(popt[1])
+                                avg_peak = center + amplitude
+                                avg_valley = center - amplitude
+                                residuals = voltage - fit_curve
+                                rmse = np.sqrt(np.mean(residuals**2))
+                                ss_res = np.sum(residuals**2)
+                                r_squared = 1 - (ss_res / ss_tot) if ss_tot > 0 else 0.0
+                                source = "余弦拟合(回退)"
+                                print(f"[拟合调试] 余弦拟合 R2={r_squared:.4f}", flush=True)
+                            except Exception as _e:
+                                print(f"[拟合调试] 余弦回退失败: {_e}", flush=True)
 
                 print(f"[拟合调试] 模型波形完成")
 
@@ -477,6 +511,9 @@ class FittingThread:
             expected_period = self.calibrated_speed / frequency
         elif fft_period and fft_period > 0:
             expected_period = fft_period
+        elif frequency and frequency > 0:
+            # 用默认温度 25C 估算
+            expected_period = self.speed_of_sound_cm_s(25.0) / frequency
         else:
             expected_period = None
 
@@ -494,7 +531,7 @@ class FittingThread:
         best_score = -1
 
         for distance_param in candidate_distances:
-            for height_factor in [0.5, 0.0, -0.5]:
+            for height_factor in [0.5, 0.0, -0.5, -1.0]:
                 for prominence_factor in [0.5, 0.3]:
                     height = mean_voltage + height_factor * std_voltage
                     prominence = prominence_factor * std_voltage
@@ -1019,7 +1056,7 @@ class FittingThread:
         return y
 
     def _get_wave_template(self, template_path, freq_khz=0):
-        """加载或构建波形模板（按频率分别学习）"""
+        """加载或构建波形模板（按频率分别学习，支持插值）"""
         import json as _json, os as _os
         if freq_khz > 0:
             base, ext = _os.path.splitext(template_path)
@@ -1030,12 +1067,46 @@ class FittingThread:
                 data = _json.load(f)
             return np.array(data['template'])
 
+        # ── 模板插值：用相邻已知频率的模板线性插值 ──
+        known_freqs = [1.0, 1.5, 2.0, 2.5, 3.0]
+        all_templates = {}
+        for kf in known_freqs:
+            kf_path = f"{base}_{kf:.1f}khz{ext}"
+            if _os.path.exists(kf_path):
+                with open(kf_path, 'r') as f:
+                    all_templates[kf] = np.array(_json.load(f)['template'])
+
+        if freq_khz in all_templates:
+            return all_templates[freq_khz]
+
+        if len(all_templates) >= 2 and freq_khz > 0:
+            freqs = sorted(all_templates.keys())
+            if freq_khz <= freqs[0]:
+                print(f"[拟合调试] {freq_khz:.1f}kHz 无模板，使用最近邻 {freqs[0]:.1f}kHz", flush=True)
+                return all_templates[freqs[0]]
+            if freq_khz >= freqs[-1]:
+                print(f"[拟合调试] {freq_khz:.1f}kHz 无模板，使用最近邻 {freqs[-1]:.1f}kHz", flush=True)
+                return all_templates[freqs[-1]]
+
+            # 线性插值
+            for i in range(len(freqs) - 1):
+                if freqs[i] <= freq_khz <= freqs[i+1]:
+                    w = (freqs[i+1] - freq_khz) / (freqs[i+1] - freqs[i])
+                    template = w * all_templates[freqs[i]] + (1 - w) * all_templates[freqs[i+1]]
+                    template[0] = 0.0; template[-1] = 1.0
+                    template = np.maximum.accumulate(template)
+                    template[-1] = 1.0
+                    print(f"[拟合调试] {freq_khz:.1f}kHz 模板由 {freqs[i]:.1f}kHz({w:.0%}) + {freqs[i+1]:.1f}kHz({1-w:.0%}) 插值", flush=True)
+                    return template
+
+        # ── 回退：从CSV数据构建 ──
+
         print(f"[拟合调试] 构建 {freq_khz:.1f}kHz 波形模板...", flush=True)
         collect_dir = _os.path.join(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))), "collect")
         all_rise = []
 
         for fn in sorted(_os.listdir(collect_dir)):
-            if not fn.endswith('.csv') or '3khz' in fn or '频率过低' in fn:
+            if not fn.endswith('.csv') or '频率过低' in fn:
                 continue
             import re as _re
             m = _re.search(r'([\d.]+)khz', fn)
@@ -1124,8 +1195,80 @@ class FittingThread:
         
         print(f"[拟合调试] 本地模板: {len(cycles)} 个半周期", flush=True)
         return template
-        """加载或构建波形模板（按频率分别学习）"""
-        import json as _json, os as _os
+
+    def _build_stacked_template(self, distance, voltage, period, valley_val, peak_val,
+                                 valley_indices, peak_indices, freq_khz=0):
+        """从当前数据 + 所有同频率CSV中提取半周期，堆叠后取中位数模板"""
+        n_template = 100
+        all_cycles = []
+
+        # ── 1. 从当前数据提取 ──
+        val_x = distance[valley_indices] if len(valley_indices) > 0 else np.array([])
+        pk_x = distance[peak_indices] if len(peak_indices) > 0 else np.array([])
+        if len(val_x) >= 1 and len(pk_x) >= 1:
+            for vx in val_x:
+                later = pk_x[pk_x > vx + period * 0.1]
+                if len(later) == 0: continue
+                px = later[0]
+                mask = (distance >= vx) & (distance <= px)
+                if np.sum(mask) < 3: continue
+                seg_x = distance[mask]; seg_y = voltage[mask]
+                t_norm = (seg_x - vx) / (px - vx)
+                y_norm = (seg_y - valley_val) / (peak_val - valley_val)
+                y_norm = np.clip(y_norm, 0, 1)
+                t_grid = np.linspace(0, 1, n_template)
+                y_grid = np.interp(t_grid, t_norm, y_norm)
+                all_cycles.append(y_grid)
+
+        # ── 2. 从同频率CSV文件提取 ──
+        if freq_khz > 0:
+            import os as _os
+            collect_dir = _os.path.join(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))), "collect")
+            for fn in sorted(_os.listdir(collect_dir)):
+                if not fn.endswith('.csv') or '频率过低' in fn:
+                    continue
+                import re as _re
+                m = _re.search(r'([\d.]+)khz', fn)
+                if not m: continue
+                fn_freq = float(m.group(1))
+                if abs(fn_freq - freq_khz) > 0.05: continue
+                try:
+                    d = np.loadtxt(_os.path.join(collect_dir, fn), delimiter=',', skiprows=1, encoding='utf-8')
+                    d_dist, d_volt = d[:,0], d[:,1]
+                except Exception: continue
+                if len(d_dist) < 10: continue
+                pv = np.max(d_volt) - np.min(d_volt)
+                if pv < 1: continue
+                d_mean = np.mean(d_volt); d_std = np.std(d_volt)
+                from scipy import signal as _signal
+                d_peaks, _ = _signal.find_peaks(d_volt, height=d_mean + 0.3*d_std, distance=3)
+                d_valleys, _ = _signal.find_peaks(-d_volt, height=-(d_mean - 0.3*d_std), distance=3)
+                if len(d_peaks) < 1 or len(d_valleys) < 1: continue
+                d_pk_x = d_dist[d_peaks]
+                d_val = np.max(d_volt) - np.min(d_volt)
+                for dvx in d_dist[d_valleys]:
+                    later = d_pk_x[d_pk_x > dvx + period * 0.1]
+                    if len(later) == 0: continue
+                    dpx = later[0]
+                    mask = (d_dist >= dvx) & (d_dist <= dpx)
+                    if np.sum(mask) < 3: continue
+                    seg_x = d_dist[mask]; seg_y = d_volt[mask]
+                    t = (seg_x - dvx) / (dpx - dvx)
+                    y = (seg_y - np.min(d_volt)) / (np.max(d_volt) - np.min(d_volt))
+                    t_grid = np.linspace(0, 1, n_template)
+                    y_grid = np.interp(t_grid, t, y)
+                    all_cycles.append(y_grid)
+
+        if len(all_cycles) < 2:
+            return np.linspace(0, 1, n_template) ** 0.4
+
+        all_cycles = np.array(all_cycles)
+        template = np.median(all_cycles, axis=0)
+        template[0] = 0.0; template[-1] = 1.0
+        template = np.maximum.accumulate(template)
+        template[-1] = 1.0
+        print(f"[拟合调试] 堆叠模板: {len(all_cycles)} 个半周期 ({len(val_x)}本地 + {len(all_cycles)-len(val_x) if len(val_x)>0 else len(all_cycles)}预加载)", flush=True)
+        return template
         # 按频率存不同模板
         if freq_khz > 0:
             base, ext = _os.path.splitext(template_path)
@@ -1142,7 +1285,7 @@ class FittingThread:
         all_rise = []
 
         for fn in sorted(_os.listdir(collect_dir)):
-            if not fn.endswith('.csv') or '3khz' in fn or '频率过低' in fn:
+            if not fn.endswith('.csv') or '频率过低' in fn:
                 continue
             # 只取当前频率
             import re as _re
@@ -1594,6 +1737,42 @@ class FittingThread:
             fit_curve[-n_edge_c:] = gaussian_filter1d(fit_curve[-n_edge_c:], sigma=1.0)
 
         return fit_curve, fit_curve_fine, r_squared, rmse
+
+    @staticmethod
+    def _refine_per_cycle(distance, voltage, fit_curve, period, peak_indices, valley_indices):
+        """逐周期微调：用实际峰谷值校正拟合曲线振幅，提升R²"""
+        if period <= 0 or len(peak_indices) < 1 or len(valley_indices) < 1:
+            return fit_curve
+
+        distance = np.asarray(distance, dtype=float)
+        voltage = np.asarray(voltage, dtype=float)
+        refined = np.asarray(fit_curve, dtype=float).copy()
+
+        for pi in peak_indices:
+            x0 = distance[pi]
+            v0 = voltage[pi]
+            mask = np.abs(distance - x0) < period * 0.35
+            if np.sum(mask) < 3:
+                continue
+            fit_peak = np.max(refined[mask])
+            if fit_peak > 0 and abs(v0 - fit_peak) > 0.5:
+                scale = v0 / fit_peak
+                scale = np.clip(scale, 0.85, 1.15)
+                refined[mask] = refined[mask] * scale
+
+        for vi in valley_indices:
+            x0 = distance[vi]
+            v0 = voltage[vi]
+            mask = np.abs(distance - x0) < period * 0.35
+            if np.sum(mask) < 3:
+                continue
+            fit_valley = np.min(refined[mask])
+            if abs(v0 - fit_valley) > 0.5:
+                offset = v0 - fit_valley
+                offset = np.clip(offset, -2.0, 2.0)
+                refined[mask] = refined[mask] + offset
+
+        return refined
 
     def predict_slow_zone(self, current_distance: float, period: float) -> dict:
         """预测下一个需要减速的区域（最低点附近）"""

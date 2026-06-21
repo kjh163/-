@@ -5,6 +5,7 @@
 
 import os
 import datetime
+import numpy as np
 from PyQt5.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QTabWidget, QWidget,
     QGroupBox, QLabel, QLineEdit, QTextEdit, QPushButton,
@@ -187,20 +188,31 @@ class ExperimentReportDialog(QDialog):
     """实验报告对话框"""
 
     def __init__(self, parent=None, distance_data=None, voice_data=None,
-                 fit_result=None, freq_khz=4.0, speed=128, correction=0.008):
+                 fit_result=None, freq_khz=4.0, speed=128, correction=0.008,
+                 init_read_error_count=0, did_refresh=False, temp_freq_records=None,
+                 min_point_reading=0.0, init_reading=121.70, temperature=30.0):
         super().__init__(parent)
         self.setWindowTitle("实验报告")
-        self.setMinimumSize(900, 680)
-        self.resize(960, 720)
+        self.setWindowFlags(self.windowFlags() & ~Qt.WindowContextHelpButtonHint)
+        self.setMinimumSize(750, 550)
+        self.resize(850, 620)
         self.setStyleSheet(REPORT_STYLE)
 
-        # 实验数据（可从主窗口传入）
+        # 实验数据
         self.distance_data = distance_data or []
         self.voice_data = voice_data or []
         self.fit_result = fit_result or {}
         self.freq_khz = freq_khz
         self.speed = speed
         self.correction = correction
+
+        # 评分跟踪数据
+        self.init_read_error_count = init_read_error_count
+        self.did_refresh = did_refresh
+        self.temp_freq_records = temp_freq_records or []
+        self.min_point_reading = min_point_reading
+        self.init_reading = init_reading
+        self.temperature = temperature
 
         self._setup_ui()
 
@@ -214,27 +226,23 @@ class ExperimentReportDialog(QDialog):
 
     def _setup_ui(self):
         main_layout = QVBoxLayout(self)
-        main_layout.setContentsMargins(12, 12, 12, 12)
-        main_layout.setSpacing(8)
+        main_layout.setContentsMargins(8, 8, 8, 8)
+        main_layout.setSpacing(4)
 
-        # 标题栏（居中放大）
+        # 标题栏 + 导入按钮
         title_layout = QHBoxLayout()
         title_layout.addStretch()
         title = QLabel("声速测量实验报告")
         title.setAlignment(Qt.AlignCenter)
-        title.setStyleSheet("color: #e8b44a; font-size: 24px; font-weight: bold; padding: 8px 0;")
+        title.setStyleSheet("color: #e8b44a; font-size: 18px; font-weight: bold; padding: 4px 0;")
         title_layout.addWidget(title)
         title_layout.addStretch()
-        main_layout.addLayout(title_layout)
-
-        # 导入数据按钮（独立一行）
-        import_row = QHBoxLayout()
-        import_row.addStretch()
-        import_btn = QPushButton("从实验导入数据")
+        import_btn = QPushButton("导入数据")
         import_btn.setFixedHeight(28)
+        import_btn.setFixedWidth(80)
         import_btn.clicked.connect(self._import_from_experiment)
-        import_row.addWidget(import_btn)
-        main_layout.addLayout(import_row)
+        title_layout.addWidget(import_btn)
+        main_layout.addLayout(title_layout)
 
         # 标签页
         self.tabs = QTabWidget()
@@ -765,8 +773,8 @@ class ExperimentReportDialog(QDialog):
         # 评分表格
         score_group = QGroupBox("评分明细")
         score_layout = QVBoxLayout(score_group)
-        score_layout.setContentsMargins(12, 16, 12, 12)
-        score_layout.setSpacing(4)
+        score_layout.setContentsMargins(6, 10, 6, 6)
+        score_layout.setSpacing(2)
 
         # 表头
         header_layout = QHBoxLayout()
@@ -837,7 +845,7 @@ class ExperimentReportDialog(QDialog):
         total_layout.addWidget(total_lbl)
 
         self.total_score_label = QLabel("0.0 / 100")
-        self.total_score_label.setStyleSheet("color: #e8b44a; font-size: 20px; font-weight: bold; font-family: 'Cascadia Code', monospace;")
+        self.total_score_label.setStyleSheet("color: #e8b44a; font-size: 16px; font-weight: bold; font-family: 'Cascadia Code', monospace;")
         total_layout.addWidget(self.total_score_label)
         total_layout.addStretch()
 
@@ -866,11 +874,19 @@ class ExperimentReportDialog(QDialog):
         """)
         score_layout.addWidget(self.score_progress)
 
-        # 评语
+        # 综合分析
+        analysis_group = QGroupBox("实验智能分析")
+        analysis_layout = QVBoxLayout(analysis_group)
+        analysis_layout.setContentsMargins(6, 10, 6, 6)
+
         self.comment_edit = QTextEdit()
-        self.comment_edit.setPlaceholderText("教师评语或自动评语...")
-        self.comment_edit.setMaximumHeight(80)
-        score_layout.addWidget(self.comment_edit)
+        self.comment_edit.setPlaceholderText("点击「自动评分」后生成智能分析...")
+        self.comment_edit.setMinimumHeight(120)
+        self.comment_edit.setMaximumHeight(160)
+        self.comment_edit.setStyleSheet("font-size: 11px; line-height: 1.5;")
+        analysis_layout.addWidget(self.comment_edit)
+
+        score_layout.addWidget(analysis_group)
 
         layout.addWidget(score_group)
 
@@ -1061,16 +1077,92 @@ class ExperimentReportDialog(QDialog):
         # 锁定器材表格并显示标准答案
         self._lock_equipment_and_show_answer()
 
-        # 自动生成评语（含器材比对详情）
+        # 生成综合分析
         total = sum(scores.values())
         comments = self._generate_comment(scores, total)
+
+        # 实验数据分析
+        experiment_analysis = self._build_experiment_analysis()
+        if experiment_analysis:
+            comments += "\n\n【实验数据分析】\n" + experiment_analysis
+
+        # 实验操作评分
+        op_score = self._score_experiment_operation()
+        if op_score['detail']:
+            op_lines = [f"  操作规范得分: {op_score['score']}/100"]
+            for d in op_score['detail']:
+                op_lines.append(f"  {d}")
+            comments += "\n\n【实验操作评分】\n" + "\n".join(op_lines)
+
+        # 器材比对
         equip_comparison = self._build_equipment_comparison_comment()
         if equip_comparison:
             comments += "\n\n【器材比对详情】\n" + equip_comparison
+
+        # 改进建议
+        suggestions = self._build_suggestions(scores, total)
+        if suggestions:
+            comments += "\n\n【改进建议】\n" + suggestions
+
         self.comment_edit.setText(comments)
 
         # 切换到评分标签页
         self.tabs.setCurrentIndex(6)
+
+    def _build_experiment_analysis(self) -> str:
+        """根据拟合结果和实验数据生成分析"""
+        lines = []
+        fr = self.fit_result or {}
+
+        if fr:
+            r2 = fr.get('r_squared', 0)
+            period = fr.get('fundamental_period', fr.get('wavelength', 0) / 2 if fr.get('wavelength') else 0)
+            wavelength = fr.get('wavelength', period * 2 if period else 0)
+            max_v = fr.get('max_voltage', 0)
+            min_v = fr.get('min_voltage', 0)
+            source = fr.get('source', '?')
+
+            lines.append(f"  拟合方法: {source}")
+            lines.append(f"  拟合优度 R² = {r2:.4f}" + (" (优秀)" if r2 > 0.9 else " (良好)" if r2 > 0.7 else " (一般)" if r2 > 0.5 else " (较差)"))
+            if wavelength > 0:
+                lines.append(f"  波长 = {wavelength:.2f} cm")
+            if period > 0:
+                lines.append(f"  半波长(周期) = {period:.2f} cm")
+            if max_v > 0 and min_v > 0:
+                lines.append(f"  声压范围: {min_v:.1f} ~ {max_v:.1f} dB")
+
+            # 温度-声速
+            if hasattr(self, 'freq_khz') and self.freq_khz > 0:
+                freq_hz = self.freq_khz * 1000
+                if wavelength > 0:
+                    measured_speed = wavelength * freq_hz  # cm/s
+                    measured_speed_ms = measured_speed / 100  # m/s
+                    lines.append(f"  测量声速 = {measured_speed_ms:.2f} m/s")
+
+        data_count = len(self.distance_data) if self.distance_data else 0
+        if data_count > 0:
+            lines.append(f"  采集数据点: {data_count} 个")
+
+        return "\n".join(lines) if lines else ""
+
+    def _build_suggestions(self, scores: dict, total: float) -> str:
+        """生成针对性改进建议"""
+        suggestions = []
+        if scores.get("principle", 0) < 10:
+            suggestions.append("● 建议补充实验原理描述，包含声速公式 v = 331.3 + 0.606T")
+        if scores.get("equipment", 0) < 10:
+            suggestions.append("● 建议完善器材名称和用途描述")
+        if scores.get("data", 0) < 10:
+            suggestions.append("● 建议增加数据采样点，至少 20 组数据")
+        if scores.get("result", 0) < 10:
+            suggestions.append("● 请完成波长和声速的计算")
+        if scores.get("conclusion", 0) < 5:
+            suggestions.append("● 请补充实验结论，包含误差分析和心得体会")
+
+        if not suggestions:
+            suggestions.append("● 实验完成度较高，继续保持！")
+
+        return "\n".join(suggestions)
 
     def _lock_equipment_and_show_answer(self):
         """评分后锁定器材表格，显示标准答案"""
@@ -1109,6 +1201,87 @@ class ExperimentReportDialog(QDialog):
         # 解锁器材编辑
         self.equipment_table.setEditTriggers(QTableWidget.DoubleClicked | QTableWidget.EditKeyPressed)
         self.equip_answer_group.setVisible(False)
+
+    def _score_experiment_operation(self) -> dict:
+        """根据实验操作规范评分（满分100，扣分制）
+        
+        规则:
+        (1) 初始读数错误一次扣5分
+        (2) 图像与标准不匹配扣5分
+        (3) 极小值点读数偏离标准值10mm扣5分
+        (4) 测量声速绝对误差超1m/s扣5分
+        (5) 温度/频率变更不满5次不及格; 温差<5C扣10分; 频差<500Hz扣10分; 未填扣20分
+        (6) 未刷新恢复出厂设置扣20分
+        """
+        detail = []
+        score = 100
+
+        # (1) 初始读数错误
+        deductions_1 = self.init_read_error_count * 5
+        if deductions_1 > 0:
+            score -= deductions_1
+            detail.append(f"初始读数错误 {self.init_read_error_count} 次: -{deductions_1}分")
+
+        # (2) 图像匹配（用 R² 判断）
+        fr = self.fit_result or {}
+        r2 = fr.get('r_squared', 0)
+        if r2 < 0.6:
+            score -= 5
+            detail.append(f"拟合波形与标准图像不匹配 (R²={r2:.3f}): -5分")
+
+        # (3) 极小值点读数偏离
+        if self.min_point_reading > 0:
+            # 理论极小值点位置 = 初始读数 + 理论半波长×k
+            # 这里用全数据的实际最低点位置作为标准
+            if self.distance_data and self.voice_data:
+                actual_min_idx = np.argmin(self.voice_data)
+                actual_min_cm = self.distance_data[actual_min_idx]
+                actual_min_mm = actual_min_cm * 10 + self.init_reading
+                deviation = abs(self.min_point_reading - actual_min_mm)
+                if deviation > 10:
+                    score -= 5
+                    detail.append(f"极小值点读数偏离 {deviation:.1f}mm (>{10}mm): -5分")
+
+        # (4) 测量声速误差
+        if fr.get('wavelength', 0) > 0 and self.freq_khz > 0:
+            measured_speed = fr['wavelength'] * self.freq_khz * 1000 / 100  # m/s
+            theoretical_speed = 331.3 + 0.606 * self.temperature  # m/s
+            speed_error = abs(measured_speed - theoretical_speed)
+            if speed_error > 1.0:
+                score -= 5
+                detail.append(f"测量声速 {measured_speed:.1f} 与标准 {theoretical_speed:.1f} 误差 {speed_error:.2f}m/s (>1m/s): -5分")
+
+        # (5) 温度/频率变更
+        unique_combos = set(self.temp_freq_records)
+        n_changes = len(unique_combos)
+        if n_changes < 5:
+            score = min(score, 59)  # 不及格
+            detail.append(f"温度/频率仅变更 {n_changes} 次 (<5次): 不及格")
+
+        if len(self.temp_freq_records) >= 2:
+            temps = [t for t, f in self.temp_freq_records]
+            freqs = [f for t, f in self.temp_freq_records]
+            temp_range = max(temps) - min(temps) if temps else 0
+            freq_range = max(freqs) - min(freqs) if freqs else 0
+            if temp_range < 5:
+                score -= 10
+                detail.append(f"温度相差仅 {temp_range:.1f}C (<5C): -10分")
+            if freq_range * 1000 < 500:
+                score -= 10
+                detail.append(f"频率相差仅 {freq_range*1000:.0f}Hz (<500Hz): -10分")
+        else:
+            score -= 20
+            detail.append("未变更温度或频率: -20分")
+
+        # (6) 未刷新
+        if not self.did_refresh:
+            score -= 20
+            detail.append("实验后未刷新恢复出厂设置: -20分")
+
+        return {
+            'score': max(0, score),
+            'detail': detail,
+        }
 
     def _generate_comment(self, scores: dict, total: float) -> str:
         """根据各维度得分生成评语"""

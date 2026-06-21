@@ -97,7 +97,7 @@ QComboBox QAbstractItemView {
 }
 
 /* ═══ 输入框 ═══ */
-QLineEdit, QSpinBox {
+QLineEdit, QSpinBox, QDoubleSpinBox {
     background-color: #1e2128;
     border: 1px solid #363b44;
     border-radius: 4px;
@@ -108,7 +108,7 @@ QLineEdit, QSpinBox {
     min-height: 14px;
 }
 
-QLineEdit:focus, QSpinBox:focus {
+QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus {
     border-color: #e8b44a;
 }
 
