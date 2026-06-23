@@ -190,7 +190,8 @@ class ExperimentReportDialog(QDialog):
     def __init__(self, parent=None, distance_data=None, voice_data=None,
                  fit_result=None, freq_khz=1.5, speed=128, correction=0.008,
                  init_read_error_count=0, did_refresh=False, temp_freq_records=None,
-                 min_point_reading=0.0, init_reading=121.70, temperature=30.0):
+                 min_point_readings=None, min_points_list=None,
+                 init_reading=121.70, temperature=30.0):
         super().__init__(parent)
         self.setWindowTitle("实验报告")
         self.setWindowFlags(self.windowFlags() & ~Qt.WindowContextHelpButtonHint)
@@ -210,7 +211,8 @@ class ExperimentReportDialog(QDialog):
         self.init_read_error_count = init_read_error_count
         self.did_refresh = did_refresh
         self.temp_freq_records = temp_freq_records or []
-        self.min_point_reading = min_point_reading
+        self.min_point_readings = min_point_readings or []
+        self.min_points_list = min_points_list or []  # 标准极小值点位置(cm)，降序
         self.init_reading = init_reading
         self.temperature = temperature
 
@@ -1229,18 +1231,25 @@ class ExperimentReportDialog(QDialog):
             score -= 5
             detail.append(f"拟合波形与标准图像不匹配 (R²={r2:.3f}): -5分")
 
-        # (3) 极小值点读数偏离
-        if self.min_point_reading > 0:
-            # 理论极小值点位置 = 初始读数 + 理论半波长×k
-            # 这里用全数据的实际最低点位置作为标准
-            if self.distance_data and self.voice_data:
-                actual_min_idx = np.argmin(self.voice_data)
-                actual_min_cm = self.distance_data[actual_min_idx]
-                actual_min_mm = actual_min_cm * 10 + self.init_reading
-                deviation = abs(self.min_point_reading - actual_min_mm)
+        # (3) 极小值点读数偏离标准值 10mm 扣 5 分（每3次读数取平均）
+        if self.min_point_readings and self.min_points_list:
+            # 标准极小值点位置 (mm) = 极小值点距离(cm) × 10 + 初始读数
+            std_positions = [cm * 10 + self.init_reading for cm in self.min_points_list]
+            # 每3个读数一组取平均（三次重复测量）
+            for i in range(0, len(self.min_point_readings), 3):
+                group = self.min_point_readings[i:i+3]
+                avg_reading = sum(group) / len(group)
+                if avg_reading <= 0:
+                    continue
+                # 找最近的标准位置
+                nearest_idx = np.argmin([abs(avg_reading - sp) for sp in std_positions])
+                deviation = abs(avg_reading - std_positions[nearest_idx])
                 if deviation > 10:
                     score -= 5
-                    detail.append(f"极小值点读数偏离 {deviation:.1f}mm (>{10}mm): -5分")
+                    detail.append(f"极小值点读数均值 {avg_reading:.1f}mm 偏离标准 {std_positions[nearest_idx]:.1f}mm ({deviation:.1f}mm > 10mm): -5分")
+            if len(self.min_point_readings) == 0:
+                detail.append("未记录极小值点读数: -5分")
+                score -= 5
 
         # (4) 测量声速误差
         if fr.get('wavelength', 0) > 0 and self.freq_khz > 0:

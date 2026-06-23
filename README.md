@@ -45,7 +45,7 @@ D:\3/
 │   └── *.png                 # 测试可视化结果图
 │
 ├── config/                   # 【配置与模型文件】
-│   ├── app.json              # 应用配置（修正值 0.00864）
+│   ├── app.json              # 应用配置（修正值 0.00857）
 │   ├── users.json            # 用户账号密码（SHA256）
 │   ├── auto_login.json       # 自动登录状态
 │   ├── rag.json              # RAG 设置（嵌入模型/分段大小/TopK）

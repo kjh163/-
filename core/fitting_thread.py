@@ -62,13 +62,13 @@ class FittingThread:
                 # 加载修正值并调整距离
                 import json as _json, os as _os
                 _cfg = _os.path.join(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))), "config", "app.json")
-                _corr = 0.00864
+                _corr = 0.00857
                 try:
                     with open(_cfg) as _f:
-                        _corr = float(_json.load(_f).get("correction", "0.00864"))
+                        _corr = float(_json.load(_f).get("correction", "0.00857"))
                 except Exception:
                     pass
-                _corr_ratio = _corr / 0.00864  # 新旧修正值比
+                _corr_ratio = _corr / 0.00857  # 新旧修正值比
                 distance = distance * _corr_ratio
 
                 # 0. 清除野点：用局部中位数替换明显异常值

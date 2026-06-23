@@ -7,6 +7,7 @@ import sys
 import os
 import json
 import threading
+import time
 import numpy as np
 from PyQt5.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
@@ -102,6 +103,8 @@ class PreviewWindow(QMainWindow):
         self.is_measuring = False
         self._dir_value = 1  # 0=后退, 1=前进，与方向按钮同步
         self._last_voice_db = None  # 上一次声压值，用于合并相同声压的点
+        self._last_distance_cm = 0.0  # 最近一次距离(cm)，停测时也更新，供小车到达检测用
+        self._last_move_diff = None  # 上一次到达检测偏差，用于检测超调
         self._initializing = True  # UI 初始化期间，跳过自动连接
 
         # 实验评分跟踪
@@ -221,7 +224,7 @@ class PreviewWindow(QMainWindow):
         corr_lbl = QLabel("修正值")
         corr_lbl.setFixedWidth(56)
         r1.addWidget(corr_lbl)
-        self.corr_input = QLineEdit("0.00864")
+        self.corr_input = QLineEdit("0.00857")
         self.corr_input.setFixedWidth(100)
         self.corr_input.setAlignment(Qt.AlignCenter)
         self.corr_input.editingFinished.connect(self._on_correction_changed)
@@ -577,6 +580,17 @@ class PreviewWindow(QMainWindow):
 
         ctrl_layout.addLayout(row4)
 
+        # 清空数据
+        row_clear = QHBoxLayout()
+        row_clear.setSpacing(4)
+
+        self.clear_data_btn = QPushButton("清空数据")
+        self.clear_data_btn.setMinimumHeight(28)
+        self.clear_data_btn.clicked.connect(self._clear_data)
+        row_clear.addWidget(self.clear_data_btn)
+
+        ctrl_layout.addLayout(row_clear)
+
         # 寻找极小值点 + 上一个/下一个
         row6 = QHBoxLayout()
         row6.setSpacing(4)
@@ -600,12 +614,12 @@ class PreviewWindow(QMainWindow):
         row7 = QHBoxLayout()
         row7.setSpacing(4)
 
-        self.prev_min_btn = QPushButton("上一个")
+        self.prev_min_btn = QPushButton("后退到上一个")
         self.prev_min_btn.setMinimumHeight(26)
         self.prev_min_btn.clicked.connect(self._prev_min_point)
         row7.addWidget(self.prev_min_btn)
 
-        self.next_min_btn = QPushButton("下一个")
+        self.next_min_btn = QPushButton("前进到下一个")
         self.next_min_btn.setMinimumHeight(26)
         self.next_min_btn.clicked.connect(self._next_min_point)
         row7.addWidget(self.next_min_btn)
@@ -617,9 +631,11 @@ class PreviewWindow(QMainWindow):
 
         # 小车移动到极小值点
         self._move_target_cm = None  # 目标距离(cm)
+        self._move_direction = 1  # 移动方向 1=前进 0=后退
+        self._move_start_time = 0.0  # 移动开始时间，用于超时保护
         self._move_timer = QTimer(self)
         self._move_timer.timeout.connect(self._check_move_arrival)
-        self._move_timer.setInterval(200)  # 每200ms检查一次
+        self._move_timer.setInterval(100)  # 每100ms检查一次，响应更快
 
         # 定时急停
         row5 = QHBoxLayout()
@@ -945,19 +961,23 @@ class PreviewWindow(QMainWindow):
         self._log("缓冲区已清空")
 
     def _send_control(self, direction: int):
-        """发送控制命令"""
+        """发送控制命令（使用界面速度值）"""
+        speed = self.speed_input.value()
+        self._send_control_raw(direction, speed)
+
+    def _send_control_raw(self, direction: int, speed: int):
+        """发送控制命令（指定速度值，用于减速停靠）"""
         try:
             if not self.serial_protocol.is_connected:
-                self._log("[TX] 控制失败 | 串口未连接")
+                self.chat_display.append("[TX] 控制失败 | 串口未连接")
                 return
 
-            speed = self.speed_input.value()
             frame = self.serial_protocol.build_tx_frame(dir=direction, speed=speed, estop=0, reset=0)
             success = self.serial_protocol.send_control(direction, speed)
             status = "成功" if success else "失败"
-            self._log(f"[TX] 控制命令 {status} | 方向={'前进' if direction else '后退'}, 速度={speed} | {frame.hex(' ').upper()}")
+            self.chat_display.append(f"[TX] 控制命令 {status} | 方向={'前进' if direction else '后退'}, 速度={speed}")
         except Exception as e:
-            self._log(f"[TX] 控制异常: {str(e)}")
+            self.chat_display.append(f"[TX] 控制异常: {str(e)}")
 
     def _toggle_direction(self):
         """点击切换方向（仅翻转状态，不下发指令）"""
@@ -997,19 +1017,18 @@ class PreviewWindow(QMainWindow):
         """发送急停命令 - 仅发送帧，不改变测量状态"""
         try:
             if not self.serial_protocol.is_connected:
-                self._log("[TX] 急停失败 | 串口未连接")
+                self.chat_display.append("[TX] 急停失败 | 串口未连接")
                 return
 
             # 停止定时急停
             self._stop_auto_estop_timer()
 
-            frame = self.serial_protocol.build_tx_frame(dir=0, speed=0, estop=0, reset=0)
-            success = self.serial_protocol.send_control(dir=0, speed=0)
+            success = self.serial_protocol.send_estop()
 
             status = "成功" if success else "失败"
-            self._log(f"[TX] 急停命令 {status} | {frame.hex(' ').upper()}")
+            self.chat_display.append(f"[TX] 急停命令 {status}")
         except Exception as e:
-            self._log(f"[TX] 急停异常: {str(e)}")
+            self.chat_display.append(f"[TX] 急停异常: {str(e)}")
 
     def _send_reset(self):
         """发送复位命令"""
@@ -1059,10 +1078,11 @@ class PreviewWindow(QMainWindow):
         self._last_voice_db = None
         self.start_measure_btn.setEnabled(True)
         self.stop_measure_btn.setEnabled(False)
-        # 停止实时图表更新
+        # 停止实时图表更新，但保留数据、极小值点和位置状态
         self._chart_update_timer.stop()
-        status = "成功" if success else "失败"
-        self._log(f"[TX] 停止测量 {status} | {frame.hex(' ').upper()}")
+        self.chat_display.append(f"[系统] 测量已停止 (数据/极小值点/位置状态已保留)")
+        # 刷新图表显示最终波形
+        self._draw_chart(show_markers=True)
 
     def _auto_estop_tick(self):
         """定时倒计时 → 到时间停止测量"""
@@ -1096,18 +1116,59 @@ class PreviewWindow(QMainWindow):
             self._response_timer.stop()
             self._log("[RX] 下位机响应正常")
 
+        # 始终计算当前距离，供到达检测使用
+        # 移动中使用减速后的实际速度，而非界面速度
+        if getattr(self, '_move_target_cm', None) is not None and getattr(self, '_move_phase', 0) == 1:
+            speed = max(30, getattr(self, '_move_full_speed', 128) // 4)
+        else:
+            speed = self.speed_input.value()
+        try:
+            correction = float(self.corr_input.text())
+        except ValueError:
+            correction = 0.00857
+        dist_cm = time_s * speed * correction
+
+        # ── 里程计累积：根据移动方向加减 ──
+        if not hasattr(self, '_odometer_cm'):
+            self._odometer_cm = 0.0
+            self._odometer_base = 0.0
+        prev_odo = self._odometer_cm
+        # 归零检测：dist突然远小于之前里程(硬件计数器被急停重置)，只触发一次
+        if dist_cm < prev_odo * 0.3 and prev_odo > 1.0 and not getattr(self, '_odo_reset_done', False):
+            self._odometer_base = prev_odo
+            self._odo_reset_done = True
+            self.chat_display.append(f"[里程计] 计数器归零，基值={self._odometer_base:.2f}cm")
+        # 新数据是增量，方向决定加减
+        move_dir = getattr(self, '_move_direction', 1)  # 1=前进, 0=后退
+        if move_dir == 0:
+            self._odometer_cm = self._odometer_base - dist_cm
+        else:
+            self._odometer_cm = self._odometer_base + dist_cm
+        self._last_distance_cm = self._odometer_cm
+
+        # 已停靠在极小值点时，保持停靠位置不变
+        if getattr(self, '_move_target_cm', None) is None and getattr(self, '_stopped_at_cm', None) is not None:
+            self._odometer_cm = self._stopped_at_cm
+            self._odometer_base = self._stopped_at_cm
+            self._last_distance_cm = self._stopped_at_cm
+
+        # ── 限位保护：超过500mm自动急停 ──
+        limit_mm = self._odometer_cm * 10.0
+        if limit_mm > 500.0 and not getattr(self, '_limit_stopped', False):
+            self._limit_stopped = True
+            self.chat_display.append(f"[限位] 距离 {limit_mm:.1f}mm 超过 500mm，自动停止测量并急停")
+            self._stop_measurement()
+            self._send_estop()
+            self._move_timer.stop()
+            self._move_target_cm = None
+
         if self.is_measuring:
             # 合并相邻声压相同的点
             if self._last_voice_db is not None and voice_db == self._last_voice_db:
                 return
             self._last_voice_db = voice_db
 
-            # 距离转换: 时间(秒) × 速度 × 修正值
-            speed = self.speed_input.value()
-            try:
-                correction = float(self.corr_input.text())
-            except ValueError:
-                correction = 0.00864
+            self.distance_data.append(dist_cm)
             self.voice_data.append(voice_db)
             self.time_data.append(time_s)
             self._log(f"[RX] 数据 | 距离={dist_cm:.2f}cm, 声压={voice_db:.2f}dB, 时间={time_s:.2f}s")
@@ -1126,13 +1187,8 @@ class PreviewWindow(QMainWindow):
             self.realtime_cards["声压"].setText(f"{voice_db:.2f} dB")
             self.realtime_cards["数据点"].setText(str(len(self.distance_data)))
         else:
-            speed = self.speed_input.value()
-            try:
-                correction = float(self.corr_input.text())
-            except ValueError:
-                correction = 0.00864
-            dist_cm = time_s * speed * correction
-            self._log(f"[RX] 下位机仍在发送 | 距离={dist_cm:.2f}cm (测量已暂停，数据未记录)")
+            # 非测量状态：静默更新位置，不刷屏
+            pass
 
     def _on_serial_error(self, error: str):
         """串口错误回调（线程安全）"""
@@ -1188,7 +1244,7 @@ class PreviewWindow(QMainWindow):
             if os.path.exists(self._config_path):
                 with open(self._config_path, 'r', encoding='utf-8') as f:
                     config = json.load(f)
-                correction = config.get("correction", "0.00864")
+                correction = config.get("correction", "0.00857")
                 self.corr_input.setText(str(correction))
                 self._log(f"[配置] 已加载修正值: {correction}")
         except Exception:
@@ -1217,65 +1273,111 @@ class PreviewWindow(QMainWindow):
         try:
             val = float(self.init_read_input.text())
         except ValueError:
-            self._log("[警告] 初始读数格式无效，已恢复标准值 121.70mm")
+            self.chat_display.append("[警告] 初始读数格式无效，已恢复标准值 121.70mm")
             self.init_read_input.setText(f"{STANDARD:.2f}")
             self._init_read_error_count += 1
             return
         if abs(val - STANDARD) > 20.0:
-            self._log(f"[警告] 初始读数 {val:.2f}mm 偏离标准值 {STANDARD:.2f}mm 超过 20mm，已恢复标准值")
+            self.chat_display.append(f"[警告] 初始读数 {val:.2f}mm 偏离标准值 {STANDARD:.2f}mm 超过 20mm，已恢复标准值")
             self.init_read_input.setText(f"{STANDARD:.2f}")
             self._init_read_error_count += 1
             return
-        self._log(f"[配置] 初始读数已更新: {val:.2f}mm")
+        self.chat_display.append(f"[配置] 初始读数已更新: {val:.2f}mm")
 
     def _refresh_init_reading(self):
         """刷新按钮：恢复初始读数为出厂设置 121.70mm"""
         self.init_read_input.setText("121.70")
         self._did_refresh = True
-        self._log("[操作] 初始读数已恢复出厂设置 121.70mm")
+        self.chat_display.append("[操作] 初始读数已恢复出厂设置 121.70mm")
 
     # ═══ 极小值点定位 ═══
 
     def _find_min_point(self):
-        """寻找极小值点：从拟合曲线中找所有谷底，定位最近的一个"""
-        if not self.fit_result or len(self.distance_data) < 5:
-            self._log("[系统] 请先完成一次拟合后再寻找极小值点")
-            return
-
+        """寻找极小值点：优先从拟合曲线找，否则从原始数据中找所有谷底，定位最近的一个"""
         import numpy as np
         from scipy import signal as scipy_signal
 
-        # 从拟合曲线中找谷底
-        plot_x = np.array(self.fit_result.get('plot_x', []))
-        plot_y = np.array(self.fit_result.get('plot_y', []))
-        if len(plot_x) < 5:
-            self._log("[系统] 拟合数据不足")
+        if len(self.distance_data) < 5:
+            self.chat_display.append("[系统] 数据点不足，至少需要5个点")
             return
 
+        # 优先使用拟合曲线，否则使用原始数据
+        if self.fit_result and self.fit_result.get('plot_x') and len(self.fit_result['plot_x']) >= 5:
+            plot_x = np.array(self.fit_result['plot_x'])
+            plot_y = np.array(self.fit_result['plot_y'])
+            source = "拟合曲线"
+        else:
+            # 原始数据需要和当前位置用同一套修正值，所以直接从 distance_data 取
+            plot_x = np.array(self.distance_data)
+            plot_y = np.array(self.voice_data)
+            source = "原始数据"
+
+        if len(plot_x) < 5:
+            self.chat_display.append("[系统] 数据不足")
+            return
+
+        # 先找所有候选谷底（找 -plot_y 的峰 = plot_y 的谷）
         valley_idx, _ = scipy_signal.find_peaks(-plot_y, distance=5)
         if len(valley_idx) == 0:
-            self._log("[系统] 未检测到极小值点")
+            self.chat_display.append("[系统] 未检测到极小值点")
             return
 
-        self._min_points_list = list(plot_x[valley_idx])
-        self._current_min_index = -1
+        # ── 振幅过滤：极小值必须在信号下半区（真正的谷底，不是峰顶） ──
+        y_mid = (plot_y.max() + plot_y.min()) / 2.0
+        amp_keep = plot_y[valley_idx] < y_mid
+        valley_idx = valley_idx[amp_keep]
+        removed_amp = np.sum(~amp_keep)
+        if len(valley_idx) == 0:
+            self.chat_display.append("[系统] 候选谷底均未通过振幅验证（声压偏高）")
+            return
 
-        # 找到最近当前位置的极小值点
-        current_dist = self.distance_data[-1] if self.distance_data else 0
+        valley_x = plot_x[valley_idx]
+
+        # ── 通过谷底间隔剔除异常点 ──
+        if len(valley_x) >= 3:
+            gaps = np.diff(valley_x)
+            median_gap = np.median(gaps)
+
+            keep = np.ones(len(valley_x), dtype=bool)
+            for i in range(len(valley_x)):
+                left_ok = True
+                if i > 0:
+                    left_ok = 0.4 < gaps[i-1] / median_gap < 2.5
+                right_ok = True
+                if i < len(gaps):
+                    right_ok = 0.4 < gaps[i] / median_gap < 2.5
+                if not left_ok and not right_ok:
+                    keep[i] = False
+                elif (i == 0 and not right_ok and gaps[i] > median_gap * 2.0) or \
+                     (i == len(valley_x) - 1 and not left_ok and gaps[i-1] > median_gap * 2.0):
+                    keep[i] = False
+
+            removed_gap = len(valley_x) - np.sum(keep)
+            valley_x = valley_x[keep]
+            if removed_gap > 0 or removed_amp > 0:
+                total_removed = removed_amp + removed_gap
+                self.chat_display.append(f"[系统] 剔除 {total_removed} 个异常谷底 (振幅{removed_amp}+间隔{removed_gap}, 中位间隔={median_gap:.2f}cm)")
+
+        # ── 升序排列：从小到大，便于空间导航 ──
+        self._min_points_list = sorted(valley_x)
+
+        # 找到最近当前位置的极小值点（全局最近）
+        current_dist = self._last_distance_cm
         nearest_idx = int(np.argmin(np.abs(np.array(self._min_points_list) - current_dist)))
         self._current_min_index = nearest_idx
 
         # 更新输入框（cm -> mm + 初始读数）
         self._update_min_point_display()
 
-        # 记录3次读数（使用当前极小值点值）
+        # 初始化读数记录（等待操作者输入）
         if hasattr(self, 'min_point_input'):
-            val = self.min_point_input.value()
-            self._min_point_readings = [val, val, val]
+            self._min_point_readings = []
 
-        self._log(f"[操作] 找到 {len(self._min_points_list)} 个极小值点，"
+        self.chat_display.append(f"[操作] 从{source}找到 {len(self._min_points_list)} 个极小值点，"
                   f"当前第 {nearest_idx+1} 个，距离={self._min_points_list[nearest_idx]:.2f}cm")
-        self._move_to_target()
+        self._draw_chart(show_markers=True)
+        # 初始化移动方向（等待操作者点击导航按钮）
+        self._move_direction = 1  # 默认前进
 
     def _update_min_point_display(self):
         """更新极小值点读数输入框"""
@@ -1291,42 +1393,100 @@ class PreviewWindow(QMainWindow):
 
         if hasattr(self, 'min_point_input'):
             self.min_point_input.setValue(round(min_mm, 1))
-        self._log(f"[极小值] 位置={min_mm:.1f}mm (距离{min_cm:.2f}cm + 初始读数{init_read:.1f}mm)")
+        self.chat_display.append(f"[极小值] 位置={min_mm:.1f}mm (距离{min_cm:.2f}cm + 初始读数{init_read:.1f}mm)")
 
     def _prev_min_point(self):
-        """上一个极小值点：更新显示并控制小车移动到该位置"""
+        """上一个极小值点：往零点方向最近的一个（< 当前位置的最大值）"""
         if not self._min_points_list:
             self._find_min_point()
             return
-        self._current_min_index = (self._current_min_index - 1) % len(self._min_points_list)
+        # 只有已到达当前极小值点时才记录读数
+        if getattr(self, '_arrived_at_current', False):
+            if hasattr(self, 'min_point_input'):
+                val = self.min_point_input.value()
+                self._min_point_readings.extend([val, val, val])
+                self.chat_display.append(f"[记录] 极小值点读数已记录: {val:.1f}mm (三次)")
+        else:
+            self.chat_display.append("[警告] 尚未到达当前极小值点，读数未记录")
+
+        current_cm = self._last_distance_cm
+        # 找小于当前位置的最大值（往零点方向最近的）
+        smaller = [x for x in self._min_points_list if x < current_cm - 0.05]
+        if smaller:
+            target_cm = max(smaller)
+        else:
+            self.chat_display.append(f"[极小值] 已到最小极小值点，无法继续后退 (当前位置={current_cm:.2f}cm)")
+            return
+        self._current_min_index = self._min_points_list.index(target_cm)
+        self._arrived_at_current = False  # 新目标，尚未到达
         self._update_min_point_display()
-        if hasattr(self, 'min_point_input'):
-            self._min_point_readings.append(self.min_point_input.value())
-        self._log(f"[极小值] 上一个 → 第 {self._current_min_index+1}/{len(self._min_points_list)} 个")
+        self.chat_display.append(f"[极小值] 后退到上一个 → 距离={target_cm:.2f}cm (当前位置={current_cm:.2f}cm)")
+        self._draw_chart(show_markers=True)
         self._move_to_target()
 
     def _next_min_point(self):
-        """下一个极小值点：更新显示并控制小车移动到该位置"""
+        """下一个极小值点：远离零点方向最近的一个（> 当前位置的最小值）"""
         if not self._min_points_list:
             self._find_min_point()
             return
-        self._current_min_index = (self._current_min_index + 1) % len(self._min_points_list)
+        # 只有已到达当前极小值点时才记录读数
+        if getattr(self, '_arrived_at_current', False):
+            if hasattr(self, 'min_point_input'):
+                val = self.min_point_input.value()
+                self._min_point_readings.extend([val, val, val])
+                self.chat_display.append(f"[记录] 极小值点读数已记录: {val:.1f}mm (三次)")
+        else:
+            self.chat_display.append("[警告] 尚未到达当前极小值点，读数未记录")
+
+        current_cm = self._last_distance_cm
+        # 找大于当前位置的最小值（远离零点方向最近的）
+        larger = [x for x in self._min_points_list if x > current_cm + 0.05]
+        if larger:
+            target_cm = min(larger)
+        else:
+            self.chat_display.append(f"[极小值] 已到最大极小值点，无法继续前进 (当前位置={current_cm:.2f}cm)")
+            return
+        self._current_min_index = self._min_points_list.index(target_cm)
+        self._arrived_at_current = False  # 新目标，尚未到达
         self._update_min_point_display()
-        if hasattr(self, 'min_point_input'):
-            self._min_point_readings.append(self.min_point_input.value())
-        self._log(f"[极小值] 下一个 → 第 {self._current_min_index+1}/{len(self._min_points_list)} 个")
+        self.chat_display.append(f"[极小值] 前进到下一个 → 距离={target_cm:.2f}cm (当前位置={current_cm:.2f}cm)")
+        self._draw_chart(show_markers=True)
         self._move_to_target()
 
     def _move_to_target(self):
-        """控制小车移动到当前选中的极小值点"""
+        """控制小车移动到当前选中的极小值点（两段式：快速靠近→减速停靠）"""
         if self._current_min_index < 0 or self._current_min_index >= len(self._min_points_list):
             return
         if not self.serial_protocol.is_connected:
-            self._log("[极小值] 串口未连接，无法移动小车")
+            self.chat_display.append("[极小值] 串口未连接，无法移动小车")
             return
 
+        # 停止当前正在进行的移动（但跳过500ms内的新移动，防快速连点）
+        if self._move_target_cm is not None:
+            move_age = time.time() - getattr(self, '_move_start_time', 0)
+            if move_age > 0.5:
+                self._move_timer.stop()
+                self._send_estop()
+                self.chat_display.append("[极小值] 中断当前移动，切换目标")
+            else:
+                self.chat_display.append("[极小值] 移动刚开始，忽略本次点击")
+                return
+
+        # 先解除位置冻结，获取实时位置
+        self._stopped_at_cm = None
+
         target_cm = self._min_points_list[self._current_min_index]
-        current_cm = self.distance_data[-1] if self.distance_data else 0
+        current_cm = self._last_distance_cm
+
+        # 安全检查：如果当前位置为0或明显异常，拒绝移动
+        if current_cm < 0.1:
+            self.chat_display.append(f"[警告] 当前位置({current_cm:.2f}cm)异常，无法移动。请确认串口已连接并正在接收数据。")
+            return
+
+        # 下限保护：不能后退到零点(121.7mm)以下
+        if target_cm < 0:
+            self.chat_display.append(f"[警告] 目标位置({target_cm:.2f}cm)超出范围，无法移动")
+            return
 
         # 判断方向
         if target_cm > current_cm:
@@ -1334,34 +1494,92 @@ class PreviewWindow(QMainWindow):
         else:
             direction = 0  # 后退
 
+        speed = self.speed_input.value()
         self._move_target_cm = target_cm
-        self._log(f"[极小值] 移动小车: {current_cm:.2f}cm → {target_cm:.2f}cm (方向={'前进' if direction else '后退'})")
+        self._move_direction = direction
+        self._move_full_speed = speed
+        self._move_phase = 0  # 0=快速, 1=减速靠近
+        self._move_start_time = time.time()
+        self._move_last_data_cm = current_cm
+        self._last_move_diff = None
+        self._arrived_at_current = False  # 尚未到达，禁止记录读数
+        self._odo_reset_done = False  # 允许下次归零检测
+        self._limit_stopped = False   # 允许限位检测
 
-        # 发送控制命令
+        self.chat_display.append(f"[极小值] 移动小车: {current_cm:.2f}cm → {target_cm:.2f}cm "
+                               f"(方向={'前进' if direction else '后退'}, 速度={speed})")
+
+        # 全速出发，位置检测式减速
         self._send_control(direction)
-        # 开始检查到达
         self._move_timer.start()
+
+    def _on_slowdown(self):
+        """减速定时器回调：时间到，发送低速指令"""
+        if self._move_target_cm is None or self._move_phase != 0:
+            return  # 已经到达或已经减速
+        slow_speed = max(30, self._move_full_speed // 4)
+        self._move_phase = 1
+        self.chat_display.append(f"[极小值] 减速至 {slow_speed}")
+        self._send_control_raw(self._move_direction, slow_speed)
 
     def _check_move_arrival(self):
         """检查小车是否到达目标极小值点"""
-        if self._move_target_cm is None or not self.distance_data:
+        if self._move_target_cm is None:
             self._move_timer.stop()
             return
 
-        current_cm = self.distance_data[-1]
+        current_cm = self._last_distance_cm
         diff = abs(current_cm - self._move_target_cm)
+        elapsed = time.time() - getattr(self, '_move_start_time', time.time())
+        phase = getattr(self, '_move_phase', 0)
 
-        if diff < 0.3:  # 3mm内视为到达
-            self._log(f"[极小值] 小车到达目标 {self._move_target_cm:.2f}cm (偏差{diff*10:.1f}mm)")
+        # 刷新图表
+        self._draw_chart(show_markers=True)
+
+        # 起步保护：0.3秒内不检查（给硬件响应时间）
+        if elapsed < 0.3:
+            return
+
+        # 数据停滞：3秒内位置没变化则急停
+        last_data = getattr(self, '_move_last_data_cm', current_cm)
+        if abs(current_cm - last_data) < 0.02 and elapsed > 3:
+            self.chat_display.append(f"[极小值] 数据停滞({elapsed:.0f}s)，急停")
             self._move_timer.stop()
             self._move_target_cm = None
-            # 停止移动
             self._send_estop()
+            return
+        if abs(current_cm - last_data) >= 0.02:
+            self._move_last_data_cm = current_cm
 
-            # 更新读数
+        # 超时保护：20秒
+        if elapsed > 20:
+            self.chat_display.append(f"[极小值] 移动超时，急停")
+            self._move_timer.stop()
+            self._move_target_cm = None
+            self._send_estop()
+            return
+
+        # 靠近减速：距目标 < 5cm 且尚未减速
+        if phase == 0 and diff < 5.0:
+            slow_speed = max(30, self._move_full_speed // 4)
+            self._move_phase = 1
+            self.chat_display.append(f"[极小值] 靠近目标({diff:.1f}cm)，减速至 {slow_speed}")
+            self._send_control_raw(self._move_direction, slow_speed)
+
+        # 到达检测
+        if diff < 0.5:  # 5mm 内视为到达
+            self.chat_display.append(f"[极小值] 到达目标 {self._move_target_cm:.2f}cm (偏差{diff*10:.1f}mm, 耗时{elapsed:.1f}s)")
+            self._move_timer.stop()
+            self._send_estop()
+            # 校准位置到精确目标值
+            self._stopped_at_cm = self._move_target_cm
+            self._last_distance_cm = self._move_target_cm
+            self._odometer_cm = self._move_target_cm
+            self._odometer_base = self._move_target_cm
+            self._move_target_cm = None
+            self._arrived_at_current = True
             self._update_min_point_display()
-            if hasattr(self, 'min_point_input'):
-                self._min_point_readings.append(self.min_point_input.value())
+            self._draw_chart(show_markers=True)
 
     # ═══ AI 回调 ═══
 
@@ -1571,8 +1789,16 @@ class PreviewWindow(QMainWindow):
         speed = self.speed_input.value() if hasattr(self, 'speed_input') else 128
         correction = float(self.corr_input.text()) if hasattr(self, 'corr_input') else 0.008
         init_reading = float(self.init_read_input.text()) if hasattr(self, 'init_read_input') else 121.70
-        min_point = self.min_point_input.value() if hasattr(self, 'min_point_input') else 0.0
         temperature = self.temp_input.value() if hasattr(self, 'temp_input') else 30.0
+
+        # 记录当前极小值点读数（如果已到达且尚未记录）
+        if hasattr(self, 'min_point_input') and hasattr(self, '_min_point_readings'):
+            val = self.min_point_input.value()
+            if getattr(self, '_arrived_at_current', False) and val > 0:
+                # 检查是否已记录过（最后3个值相同则跳过）
+                if len(self._min_point_readings) < 3 or abs(val - self._min_point_readings[-1]) > 0.05:
+                    self._min_point_readings.extend([val, val, val])
+                    self.chat_display.append(f"[记录] 极小值点读数已记录: {val:.1f}mm (三次)")
 
         dlg = ExperimentReportDialog(
             self,
@@ -1586,7 +1812,8 @@ class PreviewWindow(QMainWindow):
             init_read_error_count=self._init_read_error_count,
             did_refresh=self._did_refresh,
             temp_freq_records=self._temp_freq_records,
-            min_point_reading=min_point,
+            min_point_readings=list(self._min_point_readings) if hasattr(self, '_min_point_readings') else [],
+            min_points_list=list(self._min_points_list) if hasattr(self, '_min_points_list') else [],
             init_reading=init_reading,
             temperature=temperature,
         )
@@ -1744,6 +1971,16 @@ class PreviewWindow(QMainWindow):
     def _clear_data(self):
         """清空数据"""
         self._last_voice_db = None
+        self._last_distance_cm = 0.0
+        self._odometer_cm = 0.0
+        self._odometer_base = 0.0
+        self._odo_reset_done = False
+        self._limit_stopped = False
+        self._stopped_at_cm = None
+        self._last_move_diff = None
+        self._min_points_list = []
+        self._current_min_index = -1
+        self._arrived_at_current = False
         self.distance_data.clear()
         self.voice_data.clear()
         self.time_data.clear()
@@ -1754,7 +1991,20 @@ class PreviewWindow(QMainWindow):
         self.pred_max_val.setText("— dB")
         self.pred_min_val.setText("— dB")
         self.pred_period_val.setText("— cm")
+        self.realtime_cards["距离"].setText("— cm")
+        self.realtime_cards["声压"].setText("— dB")
+        self.realtime_cards["数据点"].setText("0")
         self.chat_display.append("[系统] 数据已清空")
+        # 清空图表
+        self.ax.clear()
+        self.ax.set_xlabel("距离 (mm)", color='#80868e', fontsize=10)
+        self.ax.set_ylabel("声压 (dB)", color='#80868e', fontsize=10)
+        self.ax.set_title("声压-距离曲线", color='#c0c5ce', fontsize=11, pad=8)
+        self.ax.tick_params(colors='#5a5f67', labelsize=9)
+        self.ax.grid(True, alpha=0.15, color='#363b44')
+        for spine in self.ax.spines.values():
+            spine.set_color('#2d323a')
+        self.canvas.draw()
 
     @staticmethod
     def _merge_duplicates(dist, voice):
@@ -1923,6 +2173,31 @@ class PreviewWindow(QMainWindow):
             min_idx = np.argmin(my)
             self.ax.scatter([mx[max_idx]], [my[max_idx]], c='#ff6b6b', s=80, marker='^', zorder=6, label='最高点')
             self.ax.scatter([mx[min_idx]], [my[min_idx]], c='#e8b44a', s=80, marker='v', zorder=6, label='最低点')
+
+        # 标注极小值点（谷底）
+        if self._min_points_list:
+            min_pts_mm = np.array(self._min_points_list) * 10.0 + init_reading
+            # 在拟合曲线上找对应的声压值（如果有拟合曲线则从曲线取值，否则从原始数据取）
+            if self.fit_result and self.fit_result.get('plot_y'):
+                plot_x_full = np.array(self.fit_result['plot_x']) * 10.0 + init_reading
+                plot_y_full = np.array(self.fit_result['plot_y'])
+                min_y_vals = np.interp(min_pts_mm, plot_x_full, plot_y_full)
+            else:
+                min_y_vals = np.interp(min_pts_mm, mx, my)
+            # 绘制所有极小值点
+            self.ax.scatter(min_pts_mm, min_y_vals, c='#4ae85a', s=50, marker='v',
+                           zorder=7, label=f'极小值点({len(min_pts_mm)})')
+            # 高亮目标极小值点（金色=移动中，红色=已到达）
+            if 0 <= self._current_min_index < len(min_pts_mm):
+                cur_x = min_pts_mm[self._current_min_index]
+                cur_y = min_y_vals[self._current_min_index]
+                arrived = getattr(self, '_arrived_at_current', False)
+                color = '#ff4444' if arrived else '#ffdd57'
+                edge = '#ff8888' if arrived else '#fff'
+                label = '目标极小值(已到达)' if arrived else '目标极小值'
+                self.ax.scatter([cur_x], [cur_y],
+                               c=color, s=120, marker='v', edgecolors=edge, linewidths=1,
+                               zorder=8, label=label)
 
         # 通用样式
         self.ax.set_xlabel("距离 (mm)", color='#80868e', fontsize=10)
