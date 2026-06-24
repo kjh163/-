@@ -15,11 +15,20 @@ os.environ['HF_HUB_DISABLE_TELEMETRY'] = '1'
 os.environ['HF_HUB_DISABLE_SYMLINKS_WARNING'] = '1'
 os.environ['HF_HUB_DISABLE_FILE_LOCKING'] = '1'
 os.environ['HF_HUB_DISABLE_IMPLICIT_TOKEN'] = '1'
-os.environ['CUDA_VISIBLE_DEVICES'] = ''
+os.environ['CUDA_VISIBLE_DEVICES'] = '1'
 os.environ['TOKENIZERS_PARALLELISM'] = 'false'
 os.environ['OMP_NUM_THREADS'] = '1'
 os.environ['MKL_NUM_THREADS'] = '1'
 os.environ['OPENBLAS_NUM_THREADS'] = '1'
+
+# jieba 分词缓存重定向到项目目录
+os.environ['JIEBA_CACHE_DIR'] = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data')
+# Python 临时文件重定向到 D 盘（避免 C 盘堆积）
+_D3_TEMP = r'D:\Temp'
+os.makedirs(_D3_TEMP, exist_ok=True)
+os.environ['TMPDIR'] = _D3_TEMP
+os.environ['TEMP'] = _D3_TEMP
+os.environ['TMP'] = _D3_TEMP
 
 print("[run.py] 环境变量已设置", file=sys.stderr, flush=True)
 

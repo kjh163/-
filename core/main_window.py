@@ -82,6 +82,7 @@ class PreviewWindow(QMainWindow):
 
         # 当前 AI 响应
         self.current_ai_response = ""
+        self._plan_buf = ""
         self.current_plan = None
 
         # 计划执行状态
@@ -810,23 +811,8 @@ class PreviewWindow(QMainWindow):
         self.chat_display.append(f"[用户] {message}")
         self.input_field.clear()
 
-        # 构建完整提示
-        full_prompt = message + """
-
-## 重要规则
-
-只有当用户指令属于以下可执行操作时，才生成 [PLAN_JSON]：
-- 调整速度（set_speed）
-- 调整方向（set_direction）
-- 开始测量（start_measurement）
-- 停止测量（stop_measurement）
-- 急停（estop）
-- 复位（reset）
-
-如果用户指令不属于以上操作，直接回复说明，不要生成 [PLAN_JSON]。
-
-当你需要生成计划时，格式如下：
-[PLAN_JSON]{"plan_name":"用中文描述操作","steps":[{"action":"set_speed","params":{"speed":50},"delay":0.5,"description":"设置速度为50"}]}"""
+        # 构建完整提示（system prompt 已包含操作规则，此处不再重复）
+        full_prompt = message
 
         # 在主线程预计算 RAG 上下文，避免 daemon 线程调用 PyTorch/FAISS 导致卡死/闪退
         rag_context = ""
@@ -836,12 +822,14 @@ class PreviewWindow(QMainWindow):
             pass
 
         self.current_ai_response = ""
+        self._plan_buf = ""
         self.ai_thread.send_message(full_prompt, rag_context=rag_context)
 
     def _quick_analyze(self):
         """快速分析波形"""
         self.chat_display.append("[用户] 分析当前波形")
         self.current_ai_response = ""
+        self._plan_buf = ""
         prompt = "请分析当前的声速测量实验数据，给出操作建议。"
         rag_context = ""
         try:
@@ -854,6 +842,7 @@ class PreviewWindow(QMainWindow):
         """快速生成计划"""
         self.chat_display.append("[用户] 请生成一个测量声速的操作计划")
         self.current_ai_response = ""
+        self._plan_buf = ""
         self.ai_thread.generate_plan("请生成一个测量声速的操作计划")
 
     # ═══ 串口通信方法 ═══
@@ -1588,10 +1577,39 @@ class PreviewWindow(QMainWindow):
         self.ai_token_received.emit(token)
 
     def _handle_ai_token(self, token: str):
-        """处理 AI 令牌 - 流式显示"""
+        """处理 AI 令牌 - 缓冲疑似 PLAN_JSON 的 token，确认后再显示"""
+        was_empty = not self.current_ai_response
         self.current_ai_response += token
+
+        resp = self.current_ai_response
+        marker = "[PLAN_JSON]"
+
+        # [PLAN_JSON] 完整出现 → 永久拦截
+        if marker in resp:
+            return
+
+        # 检查尾部是否正在形成 marker 前缀
+        matching_prefix = ""
+        for n in range(len(marker), 1, -1):
+            if resp.endswith(marker[:n]):
+                matching_prefix = marker[:n]
+                break
+        if resp.endswith("["):
+            matching_prefix = "["
+
+        if matching_prefix:
+            # 正在形成 → 缓冲，不显示
+            self._plan_buf += token
+            return
+
+        # 不是 PLAN_JSON → 先释放缓冲区，再显示当前 token
         cursor = self.chat_display.textCursor()
         cursor.movePosition(QTextCursor.End)
+        if was_empty:
+            cursor.insertText("\n")
+        if self._plan_buf:
+            cursor.insertText(self._plan_buf)
+            self._plan_buf = ""
         cursor.insertText(token)
         self.chat_display.setTextCursor(cursor)
         self.chat_display.verticalScrollBar().setValue(
@@ -1603,12 +1621,9 @@ class PreviewWindow(QMainWindow):
         self.ai_complete.emit(response)
 
     def _handle_ai_complete(self, response: str):
-        """处理 AI 完成 - 清理显示并自动执行计划"""
-        # 从显示中移除 [PLAN_JSON] 及其后面的所有内容
-        text = self.chat_display.toPlainText()
-        if "[PLAN_JSON]" in text:
-            clean_text = text.split("[PLAN_JSON]")[0].rstrip()
-            self.chat_display.setPlainText(clean_text)
+        """处理 AI 完成 - 丢弃 PLAN_JSON 缓冲，解析计划"""
+        # 丢弃残留缓冲（[PLAN_JSON 相关未显示的内容）
+        self._plan_buf = ""
 
         if "[PLAN_JSON]" in response:
             try:
@@ -1711,13 +1726,15 @@ class PreviewWindow(QMainWindow):
         if hasattr(self, 'exec_plan_btn'):
             self.exec_plan_btn.setEnabled(False)
         self._execute_plan_from_chat(self.current_plan)
+
+    def _execute_plan_from_chat(self, plan):
         """从聊天窗口执行计划"""
         try:
             plan_dict = plan if isinstance(plan, dict) else json.loads(plan)
             steps = plan_dict.get('steps', [])
 
             if not steps:
-                self.chat_display.append("[系统] 计划为空，无步骤可执行")
+                # 静默跳过空计划（非操作指令时 LLM 可能误生成空 PLAN_JSON）
                 return
 
             # 初始化执行状态
@@ -1919,54 +1936,53 @@ class PreviewWindow(QMainWindow):
             self.close()
 
     def _auto_load_rag(self):
-        """启动时自动加载 RAG（索引 + 模型）"""
+        """启动时自动加载 RAG（索引 + 模型）—— 主线程执行，避免 PyTorch 跨线程崩溃"""
         import os, sys
         dataset_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "dataset")
         rag = self.ai_thread.rag_manager
 
-        def _worker():
-            try:
-                rag._init_components()
-                doc_count = len(rag.doc_registry)
-                index_size = rag.vector_store.index.ntotal if rag.vector_store and rag.vector_store.index else 0
-                print(f"[main] 知识库就绪: {doc_count} 文档, {index_size} 向量", file=sys.stderr, flush=True)
+        try:
+            rag._init_components()
+            doc_count = len(rag.doc_registry)
+            index_size = rag.vector_store.index.ntotal if rag.vector_store and rag.vector_store.index else 0
+            print(f"[main] 知识库就绪: {doc_count} 文档, {index_size} 向量", file=sys.stderr, flush=True)
 
-                # 检查新文件...
-                if not os.path.exists(dataset_dir):
-                    return
+            # 维度不匹配导致索引被清空但 registry 非空 → 全量重建
+            if doc_count > 0 and index_size == 0:
+                print(f"[main] 索引为空但注册了 {doc_count} 个文档，全量重建...", file=sys.stderr, flush=True)
+                total = rag.reload_all()
+                print(f"[main] 索引重建完成: {total} 个片段", file=sys.stderr, flush=True)
+                return
 
-                files = [f for f in os.listdir(dataset_dir) if f.endswith(('.pdf', '.jsonl'))]
-                registered = {d['path'] for d in rag.doc_registry}
-                new_files = []
-                for f in files:
-                    fpath = os.path.abspath(os.path.join(dataset_dir, f))
-                    if fpath not in registered:
-                        new_files.append(f)
+            if not os.path.exists(dataset_dir):
+                return
 
-                if not new_files:
-                    return
+            files = [f for f in os.listdir(dataset_dir) if f.endswith(('.pdf', '.jsonl'))]
+            registered = {d['path'] for d in rag.doc_registry}
+            new_files = [f for f in files if os.path.abspath(os.path.join(dataset_dir, f)) not in registered]
 
-                total = 0
-                for f in new_files:
-                    fpath = os.path.join(dataset_dir, f)
-                    doc_type = 'pdf' if f.endswith('.pdf') else 'jsonl'
-                    try:
-                        count = rag.add_document(fpath, doc_type, save=False)
-                        total += count
-                    except Exception as e:
-                        print(f"[main] RAG 加载 {f} 失败: {e}", file=sys.stderr, flush=True)
+            if not new_files:
+                return
 
-                if new_files:
-                    try:
-                        rag._save_index()
-                    except Exception:
-                        pass
-                    print(f"[main] 知识库新增 {len(new_files)} 文档, {total} 片段", file=sys.stderr, flush=True)
+            total = 0
+            for f in new_files:
+                fpath = os.path.join(dataset_dir, f)
+                doc_type = 'pdf' if f.endswith('.pdf') else 'jsonl'
+                try:
+                    count = rag.add_document(fpath, doc_type, save=False)
+                    total += count
+                except Exception as e:
+                    print(f"[main] RAG 加载 {f} 失败: {e}", file=sys.stderr, flush=True)
 
-            except Exception as e:
-                print(f"[main] 知识库加载失败: {e}", file=sys.stderr, flush=True)
+            if new_files:
+                try:
+                    rag._save_index()
+                except Exception:
+                    pass
+                print(f"[main] 知识库新增 {len(new_files)} 文档, {total} 片段", file=sys.stderr, flush=True)
 
-        threading.Thread(target=_worker, daemon=True).start()
+        except Exception as e:
+            print(f"[main] 知识库加载失败: {e}", file=sys.stderr, flush=True)
 
     def _clear_data(self):
         """清空数据"""

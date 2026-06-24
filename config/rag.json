@@ -1,9 +1,16 @@
 {
   "rag": {
-    "embedding_model": "all-MiniLM-L6-v2",
+    "embedding_model": "BAAI/bge-small-zh-v1.5",
     "faiss_index_type": "IndexFlatIP",
     "chunk_size": 500,
-    "top_k": 3,
+    "chunk_overlap": 80,
+    "top_k": 5,
+    "score_threshold": 0.35,
+    "hybrid_search": true,
+    "bm25_weight": 0.3,
+    "query_rewrite": false,
+    "context_compress": false,
+    "max_context_chars": 1500,
     "cache_size": 10000,
     "vector_store_path": "./data/vector_store"
   }

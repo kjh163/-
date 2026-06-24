@@ -25,8 +25,8 @@ class AIThread:
         self.conversation_history: List[dict] = []
         self.lock = threading.Lock()
 
-        # RAG管理器
-        self.rag_manager = RAGManager()
+        # RAG管理器（注入 LLM 调用能力，用于查询重写和上下文压缩）
+        self.rag_manager = RAGManager(llm_call=self._llm_call_for_rag)
 
         # 回调函数
         self.on_token: Optional[Callable[[str], None]] = None
@@ -44,36 +44,18 @@ class AIThread:
             self.is_available = True
 
             # 设置系统提示词，成为声速测量实验专家
-            system_prompt = """你是一个声速测量实验的专家助手。
+            system_prompt = """你是声速测量实验助手。回答要简洁直接，一两句话即可。
 
-## 核心规则
+## 操作指令
+当用户要求执行操作（调速、换向、测量、停止、急停、复位）时，回复末尾附加：
+[PLAN_JSON]{"plan_name":"简述","steps":[{"action":"set_speed","params":{"speed":50},"delay":0.5,"description":"设置速度为50"}]}
 
-当用户给出操作指令时（如"将速度调为50"、"前进"、"停止测量"等），你必须：
+action 可选: set_speed(speed:0-255) | set_direction(dir:0=后退/1=前进) | start_measurement | stop_measurement | estop | reset
 
-1. 先简短分析这个操作
-2. 在回复末尾添加 PLAN_JSON 标记和 JSON 格式的操作计划
-3. 询问用户是否执行
+非操作问题不要生成 PLAN_JSON。
 
-回复格式示例：
-用户："将速度调为50"
-你的回复：好的，我将把速度调整为50。
-[PLAN_JSON]{"plan_name":"调整速度","steps":[{"action":"set_speed","params":{"speed":50},"delay":0.5,"description":"设置速度为50"}]}
-
-## 可用操作类型
-- set_direction: 设置方向，params: {"dir": 0或1}（0=后退, 1=前进）
-- set_speed: 设置速度，params: {"speed": 0-255}
-- start_measurement: 开始测量
-- stop_measurement: 停止测量
-- estop: 急停
-- reset: 复位
-
-## 其他能力
-- 分析波形数据特征
-- 诊断测量问题
-- 计算声速、波长
-- 提供实验指导
-
-请用专业但易懂的语言回答。"""
+## 知识库
+如果消息附带参考资料，直接引用其中的内容回答。不要标注"资料1""参考资料"等来源标记，自然地融入回答即可。没有参考资料时用自己的知识。"""
 
             self.conversation_history = [{"role": "system", "content": system_prompt}]
 
@@ -107,7 +89,7 @@ class AIThread:
             try:
                 message_with_context = message
                 if use_rag and rag_context:
-                    message_with_context = f"{message}\n\n相关知识：\n{rag_context}"
+                    message_with_context = f"{message}\n\n参考资料：\n{rag_context}"
 
                 # 构建消息内容
                 content = [{"type": "text", "text": message_with_context}]
@@ -186,6 +168,31 @@ class AIThread:
 
         thread = threading.Thread(target=_request, daemon=True)
         thread.start()
+
+    def _llm_call_for_rag(self, system_prompt: str, user_prompt: str) -> str:
+        """供 RAGManager 调用的轻量 LLM 接口（用于查询重写和上下文压缩）。
+        
+        使用非流式调用，较小 token 限制，避免阻塞主流程。
+        """
+        if not self.is_available or not self.client:
+            return ""
+        try:
+            response = self.client.chat.completions.create(
+                model=MODEL_NAME,
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt}
+                ],
+                temperature=0.1,
+                top_p=0.9,
+                max_tokens=256,
+                stream=False,
+                extra_body={"repetition_penalty": 1, "stop": []}
+            )
+            return response.choices[0].message.content or ""
+        except Exception as e:
+            print(f"[ai_thread] LLM call for RAG failed: {e}", file=sys.stderr, flush=True)
+            return ""
 
     def generate_plan(self, command: str, data_context: str = ""):
         """生成操作计划"""
