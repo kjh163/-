@@ -1,0 +1,359 @@
+{
+  "experiment_title": "声速测量实验 - 逐差法数据处理系统",
+  "data_groups": [
+    {
+      "group_id": 1,
+      "conditions": {
+        "temperature_c": 30.0,
+        "frequency_hz": 1600,
+        "data_count": 4
+      },
+      "measurements": {
+        "x1_cm": 6.910,
+        "x2_cm": 17.770,
+        "x3_cm": 28.600,
+        "x4_cm": 39.628
+      },
+      "calculations": {
+        "difference_pairs": [
+          { "formula": "x3 - x1", "value_cm": 21.690 },
+          { "formula": "x4 - x2", "value_cm": 21.858 }
+        ],
+        "sum_of_differences_cm": 43.548,
+        "average_half_wavelength_cm": 10.887000,
+        "wavelength_cm": 21.774000,
+        "wavelength_m": 0.217740
+      },
+      "results": {
+        "experimental_speed_ms": 348.38,
+        "theoretical_speed_ms": 349.15,
+        "relative_error_percent": 0.22
+      }
+    },
+    {
+      "group_id": 2,
+      "conditions": {
+        "temperature_c": 30.0,
+        "frequency_hz": 2000,
+        "data_count": 4
+      },
+      "measurements": {
+        "x1_cm": 5.648,
+        "x2_cm": 14.418,
+        "x3_cm": 23.200,
+        "x4_cm": 31.928
+      },
+      "calculations": {
+        "difference_pairs": [
+          { "formula": "x3 - x1", "value_cm": 17.552 },
+          { "formula": "x4 - x2", "value_cm": 17.510 }
+        ],
+        "sum_of_differences_cm": 35.062,
+        "average_half_wavelength_cm": 8.765500,
+        "wavelength_cm": 17.531000,
+        "wavelength_m": 0.175310
+      },
+      "results": {
+        "experimental_speed_ms": 350.62,
+        "theoretical_speed_ms": 349.15,
+        "relative_error_percent": 0.42
+      }
+    },
+    {
+      "group_id": 3,
+      "conditions": {
+        "temperature_c": 30.0,
+        "frequency_hz": 2500,
+        "data_count": 4
+      },
+      "measurements": {
+        "x1_cm": 11.700,
+        "x2_cm": 18.790,
+        "x3_cm": 25.766,
+        "x4_cm": 32.674
+      },
+      "calculations": {
+        "difference_pairs": [
+          { "formula": "x3 - x1", "value_cm": 14.066 },
+          { "formula": "x4 - x2", "value_cm": 13.884 }
+        ],
+        "sum_of_differences_cm": 27.950,
+        "average_half_wavelength_cm": 6.987500,
+        "wavelength_cm": 13.975000,
+        "wavelength_m": 0.139750
+      },
+      "results": {
+        "experimental_speed_ms": 349.37,
+        "theoretical_speed_ms": 349.15,
+        "relative_error_percent": 0.06
+      }
+    },
+    {
+      "group_id": 4,
+      "conditions": {
+        "temperature_c": 35.0,
+        "frequency_hz": 1600,
+        "data_count": 4
+      },
+      "measurements": {
+        "x1_cm": 6.892,
+        "x2_cm": 17.716,
+        "x3_cm": 28.766,
+        "x4_cm": 39.908
+      },
+      "calculations": {
+        "difference_pairs": [
+          { "formula": "x3 - x1", "value_cm": 21.874 },
+          { "formula": "x4 - x2", "value_cm": 22.192 }
+        ],
+        "sum_of_differences_cm": 44.066,
+        "average_half_wavelength_cm": 11.016500,
+        "wavelength_cm": 22.033000,
+        "wavelength_m": 0.220330
+      },
+      "results": {
+        "experimental_speed_ms": 352.53,
+        "theoretical_speed_ms": 352.10,
+        "relative_error_percent": 0.12
+      }
+    },
+    {
+      "group_id": 5,
+      "conditions": {
+        "temperature_c": 35.0,
+        "frequency_hz": 2000,
+        "data_count": 4
+      },
+      "measurements": {
+        "x1_cm": 5.890,
+        "x2_cm": 14.410,
+        "x3_cm": 23.458,
+        "x4_cm": 32.280
+      },
+      "calculations": {
+        "difference_pairs": [
+          { "formula": "x3 - x1", "value_cm": 17.568 },
+          { "formula": "x4 - x2", "value_cm": 17.870 }
+        ],
+        "sum_of_differences_cm": 35.438,
+        "average_half_wavelength_cm": 8.859500,
+        "wavelength_cm": 17.719000,
+        "wavelength_m": 0.177190
+      },
+      "results": {
+        "experimental_speed_ms": 354.38,
+        "theoretical_speed_ms": 352.10,
+        "relative_error_percent": 0.65
+      }
+    },
+    {
+      "group_id": 6,
+      "conditions": {
+        "temperature_c": 35.0,
+        "frequency_hz": 2500,
+        "data_count": 4
+      },
+      "measurements": {
+        "x1_cm": 4.802,
+        "x2_cm": 11.870,
+        "x3_cm": 18.816,
+        "x4_cm": 26.068
+      },
+      "calculations": {
+        "difference_pairs": [
+          { "formula": "x3 - x1", "value_cm": 14.014 },
+          { "formula": "x4 - x2", "value_cm": 14.198 }
+        ],
+        "sum_of_differences_cm": 28.212,
+        "average_half_wavelength_cm": 7.053000,
+        "wavelength_cm": 14.106000,
+        "wavelength_m": 0.141060
+      },
+      "results": {
+        "experimental_speed_ms": 352.65,
+        "theoretical_speed_ms": 352.10,
+        "relative_error_percent": 0.16
+      }
+    },
+    {
+      "group_id": 7,
+      "conditions": {
+        "temperature_c": 40.0,
+        "frequency_hz": 1600,
+        "data_count": 4
+      },
+      "measurements": {
+        "x1_cm": 6.860,
+        "x2_cm": 17.816,
+        "x3_cm": 28.920,
+        "x4_cm": 40.334
+      },
+      "calculations": {
+        "difference_pairs": [
+          { "formula": "x3 - x1", "value_cm": 22.060 },
+          { "formula": "x4 - x2", "value_cm": 22.518 }
+        ],
+        "sum_of_differences_cm": 44.578,
+        "average_half_wavelength_cm": 11.144500,
+        "wavelength_cm": 22.289000,
+        "wavelength_m": 0.222890
+      },
+      "results": {
+        "experimental_speed_ms": 356.62,
+        "theoretical_speed_ms": 355.05,
+        "relative_error_percent": 0.44
+      }
+    },
+    {
+      "group_id": 8,
+      "conditions": {
+        "temperature_c": 40.0,
+        "frequency_hz": 2000,
+        "data_count": 4
+      },
+      "measurements": {
+        "x1_cm": 5.796,
+        "x2_cm": 14.620,
+        "x3_cm": 23.654,
+        "x4_cm": 32.302
+      },
+      "calculations": {
+        "difference_pairs": [
+          { "formula": "x3 - x1", "value_cm": 17.858 },
+          { "formula": "x4 - x2", "value_cm": 17.682 }
+        ],
+        "sum_of_differences_cm": 35.540,
+        "average_half_wavelength_cm": 8.885000,
+        "wavelength_cm": 17.770000,
+        "wavelength_m": 0.177700
+      },
+      "results": {
+        "experimental_speed_ms": 355.40,
+        "theoretical_speed_ms": 355.05,
+        "relative_error_percent": 0.10
+      }
+    },
+    {
+      "group_id": 9,
+      "conditions": {
+        "temperature_c": 40.0,
+        "frequency_hz": 2500,
+        "data_count": 4
+      },
+      "measurements": {
+        "x1_cm": 11.442,
+        "x2_cm": 18.420,
+        "x3_cm": 25.788,
+        "x4_cm": 32.620
+      },
+      "calculations": {
+        "difference_pairs": [
+          { "formula": "x3 - x1", "value_cm": 14.346 },
+          { "formula": "x4 - x2", "value_cm": 14.200 }
+        ],
+        "sum_of_differences_cm": 28.546,
+        "average_half_wavelength_cm": 7.136500,
+        "wavelength_cm": 14.273000,
+        "wavelength_m": 0.142730
+      },
+      "results": {
+        "experimental_speed_ms": 356.82,
+        "theoretical_speed_ms": 355.05,
+        "relative_error_percent": 0.50
+      }
+    },
+    {
+      "group_id": 10,
+      "conditions": {
+        "temperature_c": 45.0,
+        "frequency_hz": 1600,
+        "data_count": 4
+      },
+      "measurements": {
+        "x1_cm": 6.434,
+        "x2_cm": 17.648,
+        "x3_cm": 28.740,
+        "x4_cm": 39.920
+      },
+      "calculations": {
+        "difference_pairs": [
+          { "formula": "x3 - x1", "value_cm": 22.306 },
+          { "formula": "x4 - x2", "value_cm": 22.272 }
+        ],
+        "sum_of_differences_cm": 44.578,
+        "average_half_wavelength_cm": 11.144500,
+        "wavelength_cm": 22.289000,
+        "wavelength_m": 0.222890
+      },
+      "results": {
+        "experimental_speed_ms": 356.62,
+        "theoretical_speed_ms": 358.00,
+        "relative_error_percent": 0.38
+      }
+    },
+    {
+      "group_id": 11,
+      "conditions": {
+        "temperature_c": 45.0,
+        "frequency_hz": 2000,
+        "data_count": 4
+      },
+      "measurements": {
+        "x1_cm": 5.348,
+        "x2_cm": 14.266,
+        "x3_cm": 23.030,
+        "x4_cm": 32.158
+      },
+      "calculations": {
+        "difference_pairs": [
+          { "formula": "x3 - x1", "value_cm": 17.682 },
+          { "formula": "x4 - x2", "value_cm": 17.892 }
+        ],
+        "sum_of_differences_cm": 35.574,
+        "average_half_wavelength_cm": 8.893500,
+        "wavelength_cm": 17.787000,
+        "wavelength_m": 0.177870
+      },
+      "results": {
+        "experimental_speed_ms": 355.74,
+        "theoretical_speed_ms": 358.00,
+        "relative_error_percent": 0.63
+      }
+    },
+    {
+      "group_id": 12,
+      "conditions": {
+        "temperature_c": 45.0,
+        "frequency_hz": 2500,
+        "data_count": 4
+      },
+      "measurements": {
+        "x1_cm": 11.576,
+        "x2_cm": 18.764,
+        "x3_cm": 25.836,
+        "x4_cm": 33.060
+      },
+      "calculations": {
+        "difference_pairs": [
+          { "formula": "x3 - x1", "value_cm": 14.260 },
+          { "formula": "x4 - x2", "value_cm": 14.296 }
+        ],
+        "sum_of_differences_cm": 28.556,
+        "average_half_wavelength_cm": 7.139000,
+        "wavelength_cm": 14.278000,
+        "wavelength_m": 0.142780
+      },
+      "results": {
+        "experimental_speed_ms": 356.95,
+        "theoretical_speed_ms": 358.00,
+        "relative_error_percent": 0.29
+      }
+    }
+  ],
+  "final_statistics": {
+    "average_speed_ms": 353.84,
+    "standard_deviation_ms": 3.0693,
+    "type_a_uncertainty_ms": 1.7721,
+    "combined_relative_error_percent": 1.08
+  }
+}

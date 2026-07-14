@@ -187,9 +187,9 @@ class SerialProtocol:
         frame = self.build_tx_frame(dir=0, speed=0, estop=1, reset=0)
         return self.send_frame(frame, repeat=3)
 
-    def send_reset(self) -> bool:
+    def send_reset(self, speed: int = 0) -> bool:
         """发送复位命令"""
-        frame = self.build_tx_frame(dir=0, speed=0, estop=0, reset=1)
+        frame = self.build_tx_frame(dir=0, speed=speed, estop=0, reset=1)
         return self.send_frame(frame)
 
     def send_control(self, dir: int, speed: int) -> bool:

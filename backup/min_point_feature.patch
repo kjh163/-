@@ -1,0 +1,1937 @@
+diff --git a/core/main_window.py b/core/main_window.py
+index a025611..e441460 100644
+--- a/core/main_window.py
++++ b/core/main_window.py
+@@ -13,10 +13,10 @@ from PyQt5.QtWidgets import (
+     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
+     QGridLayout, QSplitter, QGroupBox, QLabel, QPushButton, QComboBox,
+     QScrollArea, QTextEdit, QLineEdit, QTableWidget, QTableWidgetItem, QHeaderView,
+-    QFrame, QSpinBox, QDoubleSpinBox, QAbstractSpinBox
++    QFrame, QSpinBox, QDoubleSpinBox, QAbstractSpinBox, QMessageBox, QDialog
+ )
+ from PyQt5.QtCore import Qt, QSize, pyqtSignal, QTimer
+-from PyQt5.QtGui import QFont, QTextCursor
++from PyQt5.QtGui import QFont, QColor, QTextCursor
+ from matplotlib.backends.backend_qt5agg import FigureCanvasQTAgg as FigureCanvas
+ from matplotlib.figure import Figure
+ import matplotlib.pyplot as plt
+@@ -60,6 +60,13 @@ class PreviewWindow(QMainWindow):
+         self.ai_thread.on_error = self._on_ai_error
+         self.ai_thread.on_plan_generated = self._on_plan_generated
+ 
++        # Task 模式
++        self._task_mode = False
++        self._task_goal = ""
++        self._task_iterations = 0
++        self._task_max = 10
++        self._task_response_history = []
++
+         # 拟合线程
+         self.fitting_thread = FittingThread()
+         self.fitting_thread.on_fit_complete = self._on_fit_complete
+@@ -105,14 +112,22 @@ class PreviewWindow(QMainWindow):
+         self._dir_value = 1  # 0=后退, 1=前进，与方向按钮同步
+         self._last_voice_db = None  # 上一次声压值，用于合并相同声压的点
+         self._last_distance_cm = 0.0  # 最近一次距离(cm)，停测时也更新，供小车到达检测用
+-        self._last_move_diff = None  # 上一次到达检测偏差，用于检测超调
+         self._initializing = True  # UI 初始化期间，跳过自动连接
+ 
++        # 缓存高频读取的配置值（避免每次串口数据包都解析UI控件）
++        self._cached_correction = 0.00857
++        self._cached_init_reading = 121.70
++
+         # 实验评分跟踪
+         self._init_read_error_count = 0   # 初始读数错误次数
+         self._temp_freq_records = []       # [(temp, freq_khz), ...] 每次变更记录
+         self._did_refresh = False          # 是否已刷新恢复出厂设置
+-        self._min_point_readings = []      # 极小值点读数记录 (mm)
++        self._min_point_readings = []      # 极小值点读数记录 (mm)（兼容旧逻辑）
++        self._data_groups = []             # 整组数据记录 [{temp, freq, pts[4], half_wl, wl, v_exp, v_theory, error}, ...]
++
++        # 标准数据库（懒加载，首次打开报告时初始化）
++        self._standards_manager = None
++        self._standard_point = None       # 当前温度/频率对应的标准插值点
+ 
+ 
+         # 下位机响应跟踪
+@@ -126,11 +141,6 @@ class PreviewWindow(QMainWindow):
+         self._chart_update_timer.timeout.connect(self._draw_chart)
+         self._chart_update_interval = 100  # 100ms 更新一次
+ 
+-        # 定时急停
+-        self._auto_estop_timer = QTimer(self)
+-        self._auto_estop_timer.timeout.connect(self._auto_estop_tick)
+-        self._auto_estop_remaining = 0
+-
+         # 端口自动刷新定时器（未连接时每 2 秒扫描）
+         self._port_refresh_timer = QTimer(self)
+         self._port_refresh_timer.timeout.connect(self._auto_refresh_ports)
+@@ -207,9 +217,9 @@ class PreviewWindow(QMainWindow):
+         layout.setSpacing(1)
+ 
+         # ── 端口 ──
+-        r0 = QHBoxLayout(); r0.setSpacing(2)
++        r0 = QHBoxLayout(); r0.setSpacing(1)
+         port_lbl = QLabel("端口")
+-        port_lbl.setFixedWidth(42)
++        port_lbl.setFixedWidth(32)
+         r0.addWidget(port_lbl)
+         self.port_combo = QComboBox()
+         self.port_combo.addItems(["COM3", "COM4", "COM6", "COM9", "COM10"])
+@@ -220,23 +230,26 @@ class PreviewWindow(QMainWindow):
+         r0.addStretch()
+         layout.addLayout(r0)
+ 
+-        # ── 修正值 ──
++        # ── 修正值（隐藏，通过 run.py --correction 设置） ──
+         r1 = QHBoxLayout(); r1.setSpacing(4)
+         corr_lbl = QLabel("修正值")
+         corr_lbl.setFixedWidth(56)
++        corr_lbl.hide()
+         r1.addWidget(corr_lbl)
+         self.corr_input = QLineEdit("0.00857")
+         self.corr_input.setFixedWidth(100)
+         self.corr_input.setAlignment(Qt.AlignCenter)
+         self.corr_input.editingFinished.connect(self._on_correction_changed)
++        self.corr_input.hide()
+         r1.addWidget(self.corr_input)
+         r1.addStretch()
+         layout.addLayout(r1)
+ 
++        layout.addSpacing(5)
++
+         # ── 初始读数 ──
+         r2 = QHBoxLayout(); r2.setSpacing(4)
+-        init_lbl = QLabel("初始读数")
+-        init_lbl.setFixedWidth(56)
++        init_lbl = QLabel("初始读数(mm)")
+         r2.addWidget(init_lbl)
+         self.init_read_input = QLineEdit("121.70")
+         self.init_read_input.setFixedWidth(100)
+@@ -251,7 +264,7 @@ class PreviewWindow(QMainWindow):
+         r3 = QHBoxLayout(); r3.setSpacing(6)
+         self.connect_btn = QPushButton("重新连接")
+         self.connect_btn.setObjectName("connect_btn")
+-        self.connect_btn.setFixedWidth(76)
++        self.connect_btn.setFixedWidth(100)
+         self.connect_btn.clicked.connect(self._toggle_connection)
+         r3.addWidget(self.connect_btn)
+         self.status_label = QLabel("● 未连接")
+@@ -260,19 +273,6 @@ class PreviewWindow(QMainWindow):
+         r3.addStretch()
+         layout.addLayout(r3)
+ 
+-        # ── 按钮行：刷新 + 清空缓存 ──
+-        r4 = QHBoxLayout(); r4.setSpacing(4)
+-        refresh_btn = QPushButton("刷新")
+-        refresh_btn.setFixedWidth(52)
+-        refresh_btn.clicked.connect(self._refresh_init_reading)
+-        r4.addWidget(refresh_btn)
+-        clear_btn = QPushButton("清空缓存")
+-        clear_btn.setFixedWidth(100)
+-        clear_btn.clicked.connect(self._clear_buffer)
+-        r4.addWidget(clear_btn)
+-        r4.addStretch()
+-        layout.addLayout(r4)
+-
+         return widget
+ 
+     def _create_chart_panel(self) -> QWidget:
+@@ -304,12 +304,76 @@ class PreviewWindow(QMainWindow):
+         self.figure.tight_layout()
+         self.canvas.draw()
+ 
+-        # ── 参数输入行1：温度 + 频率 ──
+-        param_row1 = QHBoxLayout(); param_row1.setSpacing(6)
++        # ── 交互：鼠标拖拽平移 + 滚轮缩放 ──
++        self._pan_active = False
++        self._pan_x0 = None
++        self._pan_y0 = None
++        self._pan_xlim0 = None
++        self._pan_ylim0 = None
++        self.canvas.mpl_connect('button_press_event', self._on_chart_press)
++        self.canvas.mpl_connect('button_release_event', self._on_chart_release)
++        self.canvas.mpl_connect('motion_notify_event', self._on_chart_motion)
++        self.canvas.mpl_connect('scroll_event', self._on_chart_scroll)
++
++        # ── 极小值点读数（前4个） ──
++        param_min_row = QHBoxLayout(); param_min_row.setSpacing(6)
++        param_min_row.setContentsMargins(8, 0, 0, 0)
++
++        min_lbl = QLabel("极小值点读数(mm)")
++        param_min_row.addWidget(min_lbl)
++
++        self.min_table = QTableWidget()
++        self.min_table.setRowCount(2)
++        self.min_table.setColumnCount(4)
++        self.min_table.setFixedWidth(302)
++        self.min_table.setFixedHeight(50)
++        self.min_table.horizontalHeader().setVisible(False)
++        self.min_table.verticalHeader().setVisible(False)
++        self.min_table.setEditTriggers(QTableWidget.DoubleClicked)
++        self.min_table.setSelectionMode(QTableWidget.NoSelection)
++        self.min_table.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
++        self.min_table.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
++        self.min_table.horizontalHeader().setSectionResizeMode(QHeaderView.Fixed)
++        for i in range(4):
++            self.min_table.setColumnWidth(i, 75)
++        self.min_table.verticalHeader().setSectionResizeMode(QHeaderView.Fixed)
++        self.min_table.setRowHeight(0, 24)
++        self.min_table.setRowHeight(1, 24)
++        self.min_table.setStyleSheet(
++            "QTableWidget {"
++            "  background-color: #1e2128;"
++            "  gridline-color: #3a3f47;"
++            "  color: #c0c5ce;"
++            "  font-size: 11px;"
++            "  border: 1px solid #3a3f47;"
++            "}"
++            "QTableWidget::item {"
++            "  border: 1px solid #2d323a;"
++            "  padding: 2px;"
++            "}"
++        )
++        for i in range(4):
++            header_item = QTableWidgetItem(f"第{i+1}个")
++            header_item.setTextAlignment(Qt.AlignCenter)
++            header_item.setForeground(QColor("#80868e"))
++            header_item.setFlags(header_item.flags() & ~Qt.ItemIsEditable)
++            self.min_table.setItem(0, i, header_item)
++            # 实测值输入行（橙色），可双击编辑
++            meas_item = QTableWidgetItem("")
++            meas_item.setTextAlignment(Qt.AlignCenter)
++            meas_item.setForeground(QColor("#ff9944"))
++            self.min_table.setItem(1, i, meas_item)
++        param_min_row.addWidget(self.min_table)
++
++        param_min_row.addStretch()
++
++        layout.addLayout(param_min_row)
++
++        # ── 温度 + 频率 ──
++        param_row1 = QHBoxLayout(); param_row1.setSpacing(3)
+         param_row1.setContentsMargins(8, 0, 0, 0)
+ 
+-        temp_lbl = QLabel("温度")
+-        temp_lbl.setFixedWidth(28)
++        temp_lbl = QLabel("温度(℃）")
+         param_row1.addWidget(temp_lbl)
+ 
+         self.temp_input = QDoubleSpinBox()
+@@ -322,13 +386,7 @@ class PreviewWindow(QMainWindow):
+         self.temp_input.setFixedWidth(52)
+         param_row1.addWidget(self.temp_input)
+ 
+-        temp_unit = QLabel("°C")
+-        temp_unit.setFixedWidth(20)
+-        temp_unit.setStyleSheet("color: #80868e; font-size: 11px;")
+-        param_row1.addWidget(temp_unit)
+-
+-        freq_lbl = QLabel("频率")
+-        freq_lbl.setFixedWidth(28)
++        freq_lbl = QLabel("频率(kHz)")
+         param_row1.addWidget(freq_lbl)
+ 
+         self.freq_input = QDoubleSpinBox()
+@@ -341,37 +399,26 @@ class PreviewWindow(QMainWindow):
+         self.freq_input.setFixedWidth(52)
+         param_row1.addWidget(self.freq_input)
+ 
+-        freq_unit = QLabel("kHz")
+-        freq_unit.setFixedWidth(24)
+-        freq_unit.setStyleSheet("color: #80868e; font-size: 11px;")
+-        param_row1.addWidget(freq_unit)
+-
+-        param_row1.addStretch()
+-        layout.addLayout(param_row1)
+-
+-        # ── 参数输入行2：极小值点读数 + 生成报告 ──
+-        param_row2 = QHBoxLayout(); param_row2.setSpacing(6)
+-        param_row2.setContentsMargins(8, 0, 0, 0)
+-
+-        min_lbl = QLabel("极小值点读数")
+-        min_lbl.setFixedWidth(70)
+-        param_row2.addWidget(min_lbl)
+-
+-        self.min_point_input = QDoubleSpinBox()
+-        self.min_point_input.setRange(0.0, 999.9)
+-        self.min_point_input.setDecimals(1)
+-        self.min_point_input.setButtonSymbols(QAbstractSpinBox.NoButtons)
+-        self.min_point_input.setFixedWidth(62)
+-        self.min_point_input.setFixedHeight(24)
+-        self.min_point_input.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+-        param_row2.addWidget(self.min_point_input)
+-
+-        min_unit = QLabel("mm")
+-        min_unit.setFixedWidth(20)
+-        min_unit.setStyleSheet("color: #80868e; font-size: 11px;")
+-        param_row2.addWidget(min_unit)
+-
+-        param_row2.addStretch()
++        # 记录整组数据 + 处理数据组 + 生成报告
++        self.record_group_btn = QPushButton("记录整组数据")
++        self.record_group_btn.setFixedHeight(24)
++        self.record_group_btn.setStyleSheet(
++            "QPushButton { background-color: #2d3520; border: 1px solid #8ab44a; "
++            "color: #8ab44a; font-size: 10px; padding: 0 6px; }"
++            "QPushButton:hover { background-color: #3d4520; }"
++        )
++        self.record_group_btn.clicked.connect(self._record_data_group)
++        param_row1.addWidget(self.record_group_btn)
++
++        self.process_groups_btn = QPushButton("处理数据组")
++        self.process_groups_btn.setFixedHeight(24)
++        self.process_groups_btn.setStyleSheet(
++            "QPushButton { background-color: #2d3035; border: 1px solid #6a8ab4; "
++            "color: #8ab4e8; font-size: 10px; padding: 0 6px; }"
++            "QPushButton:hover { background-color: #2d3540; }"
++        )
++        self.process_groups_btn.clicked.connect(self._process_data_groups)
++        param_row1.addWidget(self.process_groups_btn)
+ 
+         report_btn = QPushButton("生成报告")
+         report_btn.setFixedWidth(72)
+@@ -388,9 +435,10 @@ class PreviewWindow(QMainWindow):
+             QPushButton:hover { background-color: #4d4530; }
+         """)
+         report_btn.clicked.connect(self._open_report)
+-        param_row2.addWidget(report_btn)
++        param_row1.addWidget(report_btn)
+ 
+-        layout.addLayout(param_row2)
++        param_row1.addStretch()
++        layout.addLayout(param_row1)
+ 
+         return widget
+ 
+@@ -501,7 +549,7 @@ class PreviewWindow(QMainWindow):
+         ctrl_group = QGroupBox("控制面板")
+         ctrl_layout = QVBoxLayout(ctrl_group)
+         ctrl_layout.setContentsMargins(6, 6, 6, 4)
+-        ctrl_layout.setSpacing(3)
++        ctrl_layout.setSpacing(1)
+ 
+         # 方向切换按钮（点击翻转）
+         row1 = QHBoxLayout()
+@@ -581,84 +629,20 @@ class PreviewWindow(QMainWindow):
+ 
+         ctrl_layout.addLayout(row4)
+ 
+-        # 清空数据
++        # 清空波形图
+         row_clear = QHBoxLayout()
+         row_clear.setSpacing(4)
+ 
+-        self.clear_data_btn = QPushButton("清空数据")
++        self.clear_data_btn = QPushButton("清空波形图")
+         self.clear_data_btn.setMinimumHeight(28)
+         self.clear_data_btn.clicked.connect(self._clear_data)
+         row_clear.addWidget(self.clear_data_btn)
+ 
+         ctrl_layout.addLayout(row_clear)
+ 
+-        # 寻找极小值点 + 上一个/下一个
+-        row6 = QHBoxLayout()
+-        row6.setSpacing(4)
+-
+-        self.find_min_btn = QPushButton("寻找极小值点")
+-        self.find_min_btn.setMinimumHeight(28)
+-        self.find_min_btn.setStyleSheet("""
+-            QPushButton {
+-                background-color: #1e2a3a;
+-                border: 1px solid #4a6a9a;
+-                color: #a0c0e0;
+-                font-weight: bold;
+-                font-size: 11px;
+-            }
+-            QPushButton:hover { border-color: #c0d0f0; color: #c0d0f0; }
+-        """)
+-        self.find_min_btn.clicked.connect(self._find_min_point)
+-        row6.addWidget(self.find_min_btn)
+-        ctrl_layout.addLayout(row6)
+-
+-        row7 = QHBoxLayout()
+-        row7.setSpacing(4)
+-
+-        self.prev_min_btn = QPushButton("后退到上一个")
+-        self.prev_min_btn.setMinimumHeight(26)
+-        self.prev_min_btn.clicked.connect(self._prev_min_point)
+-        row7.addWidget(self.prev_min_btn)
+-
+-        self.next_min_btn = QPushButton("前进到下一个")
+-        self.next_min_btn.setMinimumHeight(26)
+-        self.next_min_btn.clicked.connect(self._next_min_point)
+-        row7.addWidget(self.next_min_btn)
+-
+-        ctrl_layout.addLayout(row7)
+ 
++        # 极小值点（自动从每次测量数据中提取）
+         self._min_points_list = []  # 所有极小值点位置(cm)
+-        self._current_min_index = -1  # 当前选中的极小值点索引
+-
+-        # 小车移动到极小值点
+-        self._move_target_cm = None  # 目标距离(cm)
+-        self._move_direction = 1  # 移动方向 1=前进 0=后退
+-        self._move_start_time = 0.0  # 移动开始时间，用于超时保护
+-        self._move_timer = QTimer(self)
+-        self._move_timer.timeout.connect(self._check_move_arrival)
+-        self._move_timer.setInterval(100)  # 每100ms检查一次，响应更快
+-
+-        # 定时急停
+-        row5 = QHBoxLayout()
+-        row5.setSpacing(4)
+-
+-        timer_lbl = QLabel("定时")
+-        timer_lbl.setFixedWidth(28)
+-        row5.addWidget(timer_lbl)
+-
+-        self.timer_input = QSpinBox()
+-        self.timer_input.setRange(0, 3600)
+-        self.timer_input.setValue(0)
+-        self.timer_input.setSuffix("s")
+-        self.timer_input.setButtonSymbols(QAbstractSpinBox.NoButtons)
+-        self.timer_input.setFixedWidth(55)
+-        row5.addWidget(self.timer_input)
+-
+-        self.timer_countdown_label = QLabel("")
+-        self.timer_countdown_label.setStyleSheet("color: #e8b44a; font-weight: bold;")
+-        row5.addWidget(self.timer_countdown_label)
+-
+-        ctrl_layout.addLayout(row5)
+ 
+         # 退出登录
+         logout_btn = QPushButton("切换用户 / 退出登录")
+@@ -724,7 +708,7 @@ class PreviewWindow(QMainWindow):
+         btn_row.addWidget(import_btn)
+         btn_row.addStretch()
+ 
+-        clear_btn = QPushButton("清空数据")
++        clear_btn = QPushButton("清空波形图")
+         clear_btn.setFixedHeight(22)
+         clear_btn.clicked.connect(self._clear_data)
+         btn_row.addWidget(clear_btn)
+@@ -764,20 +748,6 @@ class PreviewWindow(QMainWindow):
+         right = QVBoxLayout()
+         right.setSpacing(6)
+ 
+-        send_btn = QPushButton("发送")
+-        send_btn.setFixedWidth(90)
+-        send_btn.setFixedHeight(32)
+-        send_btn.setStyleSheet("""
+-            QPushButton {
+-                background-color: #3d3520;
+-                border: 1px solid #e8b44a;
+-                color: #e8b44a;
+-                font-weight: 600;
+-            }
+-            QPushButton:hover { background-color: #4d4530; }
+-        """)
+-        send_btn.clicked.connect(self._send_message)
+-        right.addWidget(send_btn)
+ 
+         analyze_btn = QPushButton("实验智能\n分析")
+         analyze_btn.setFixedWidth(90)
+@@ -803,18 +773,39 @@ class PreviewWindow(QMainWindow):
+         return group
+ 
+     def _send_message(self):
+-        """发送消息给 AI"""
++        """发送消息给 AI（以 /task 开头进入自主循环模式）"""
+         message = self.input_field.text().strip()
+         if not message:
+             return
+ 
++        # Task 模式：/task 或 /t 开头
++        if message.startswith("/task ") or message.startswith("/t "):
++            goal = message.split(" ", 1)[1].strip()
++            self._task_mode = True
++            self._task_goal = goal
++            self._task_iterations = 0
++            self._task_response_history = []
++            self.chat_display.append(f"[用户] /task {goal}")
++            self.input_field.clear()
++            status = self._get_status_context()
++            full_prompt = f"{status}\n\n目标: {goal}\n\n当前是Task模式。如果目标需要操作设备（测量、调速、换向等），请分析状态后生成PLAN_JSON逐步完成。如果目标只是聊天、问候或不涉及操作，直接回答即可，不要生成PLAN_JSON。完成后给出总结。"
++            rag_context = ""
++            try:
++                rag_context = self.ai_thread.rag_manager.get_context(goal)
++            except Exception:
++                pass
++            self.current_ai_response = ""
++            self._plan_buf = ""
++            self.ai_thread.send_message(full_prompt, rag_context=rag_context)
++            return
++
++        # 普通模式
+         self.chat_display.append(f"[用户] {message}")
+         self.input_field.clear()
+ 
+-        # 构建完整提示（system prompt 已包含操作规则，此处不再重复）
+-        full_prompt = message
++        status = self._get_status_context()
++        full_prompt = f"{status}\n\n用户问题: {message}"
+ 
+-        # 在主线程预计算 RAG 上下文，避免 daemon 线程调用 PyTorch/FAISS 导致卡死/闪退
+         rag_context = ""
+         try:
+             rag_context = self.ai_thread.rag_manager.get_context(message)
+@@ -830,7 +821,8 @@ class PreviewWindow(QMainWindow):
+         self.chat_display.append("[用户] 分析当前波形")
+         self.current_ai_response = ""
+         self._plan_buf = ""
+-        prompt = "请分析当前的声速测量实验数据，给出操作建议。"
++        status = self._get_status_context()
++        prompt = f"{status}\n\n请分析上述实验数据，给出诊断结果和操作建议。"
+         rag_context = ""
+         try:
+             rag_context = self.ai_thread.rag_manager.get_context(prompt)
+@@ -838,6 +830,46 @@ class PreviewWindow(QMainWindow):
+             pass
+         self.ai_thread.send_message(prompt, rag_context=rag_context)
+ 
++    def _get_status_context(self) -> str:
++        """收集当前实验状态，供 AI 分析时参考"""
++        parts = ["[实验状态]"]
++
++        # 距离
++        parts.append(f"当前显示距离: {self._display_mm():.1f}mm")
++
++        # 温度 / 频率
++        if hasattr(self, 'temp_input'):
++            parts.append(f"温度: {self.temp_input.value():.1f}°C")
++        if hasattr(self, 'freq_input'):
++            parts.append(f"频率: {self.freq_input.value():.2f}kHz")
++
++        # 方向 / 速度
++        dir_str = "前进" if self._dir_value == 1 else "后退"
++        parts.append(f"方向: {dir_str}")
++        if hasattr(self, 'speed_input'):
++            parts.append(f"速度: {self.speed_input.value()}")
++
++        # 初始读数
++        try:
++            parts.append(f"初始读数: {float(self.init_read_input.text()):.2f}mm")
++        except (ValueError, AttributeError):
++            pass
++
++        # 测量状态
++        parts.append(f"测量状态: {'测量中' if self.is_measuring else '已停止'}")
++        parts.append(f"数据点数: {len(self.distance_data)}")
++
++        # 串口状态
++        parts.append(f"串口: {'已连接' if self.serial_protocol.is_connected else '未连接'}")
++
++        # 拟合结果
++        if self.fit_result:
++            r2 = self.fit_result.get('r_squared', 0)
++            freq = self.fit_result.get('frequency', 0)
++            parts.append(f"拟合R²: {r2:.4f}, 频率: {freq:.2f}Hz")
++
++        return " | ".join(parts)
++
+     def _quick_generate_plan(self):
+         """快速生成计划"""
+         self.chat_display.append("[用户] 请生成一个测量声速的操作计划")
+@@ -954,13 +986,39 @@ class PreviewWindow(QMainWindow):
+         speed = self.speed_input.value()
+         self._send_control_raw(direction, speed)
+ 
++    def _display_mm(self):
++        """当前显示位置(mm) = 里程计(cm)×10 + 初始读数（使用缓存值避免每次解析UI）"""
++        return getattr(self, '_last_distance_cm', 0.0) * 10.0 + self._cached_init_reading
++
++    def _sync_position(self, cm: float):
++        """将里程计变量同步为同一值（到达/归零时调用）。"""
++        self._odometer_cm = cm
++        self._odometer_base = cm
++        self._last_distance_cm = cm
++
++    def _refresh_cached_config(self):
++        """刷新缓存的修正值和初始读数（配置变更时调用）"""
++        try:
++            self._cached_correction = float(self.corr_input.text())
++        except (ValueError, AttributeError):
++            self._cached_correction = 0.00857
++        try:
++            self._cached_init_reading = float(self.init_read_input.text())
++        except (ValueError, AttributeError):
++            self._cached_init_reading = 121.70
++
+     def _send_control_raw(self, direction: int, speed: int):
+-        """发送控制命令（指定速度值，用于减速停靠）"""
++        """发送控制命令（指定速度值）"""
+         try:
+             if not self.serial_protocol.is_connected:
+                 self.chat_display.append("[TX] 控制失败 | 串口未连接")
+                 return
+ 
++            # 限位保护：500mm边界禁止前进
++            if direction == 1 and self._display_mm() >= 500.0:
++                self.chat_display.append("[TX] 已到达500mm边界，禁止前进")
++                return
++
+             frame = self.serial_protocol.build_tx_frame(dir=direction, speed=speed, estop=0, reset=0)
+             success = self.serial_protocol.send_control(direction, speed)
+             status = "成功" if success else "失败"
+@@ -969,7 +1027,13 @@ class PreviewWindow(QMainWindow):
+             self.chat_display.append(f"[TX] 控制异常: {str(e)}")
+ 
+     def _toggle_direction(self):
+-        """点击切换方向（仅翻转状态，不下发指令）"""
++        """点击切换方向（500mm边界禁止前进）"""
++        try:
++            if self._dir_value == 0 and self._display_mm() >= 500.0:
++                self.chat_display.append("[限位] 已到达500mm边界，禁止前进")
++                return
++        except Exception as e:
++            self.chat_display.append(f"[限位] 检查异常: {e}")
+         self._dir_value = 1 - self._dir_value  # 0↔1 翻转
+         self._update_dir_btn()
+ 
+@@ -1009,9 +1073,6 @@ class PreviewWindow(QMainWindow):
+                 self.chat_display.append("[TX] 急停失败 | 串口未连接")
+                 return
+ 
+-            # 停止定时急停
+-            self._stop_auto_estop_timer()
+-
+             success = self.serial_protocol.send_estop()
+ 
+             status = "成功" if success else "失败"
+@@ -1020,27 +1081,38 @@ class PreviewWindow(QMainWindow):
+             self.chat_display.append(f"[TX] 急停异常: {str(e)}")
+ 
+     def _send_reset(self):
+-        """发送复位命令"""
++        """发送复位命令（采用控制面板实时速度）"""
+         try:
+             if not self.serial_protocol.is_connected:
+                 self._log("[TX] 复位失败 | 串口未连接")
+                 return
+ 
+-            frame = self.serial_protocol.build_tx_frame(dir=0, speed=0, estop=0, reset=1)
+-            success = self.serial_protocol.send_reset()
++            speed = self.speed_input.value()
++            frame = self.serial_protocol.build_tx_frame(dir=0, speed=speed, estop=0, reset=1)
++            success = self.serial_protocol.send_reset(speed=speed)
+             status = "成功" if success else "失败"
+-            self._log(f"[TX] 复位命令 {status} | {frame.hex(' ').upper()}")
++            self._log(f"[TX] 复位命令 {status} | 速度={speed} | {frame.hex(' ').upper()}")
+         except Exception as e:
+             self._log(f"[TX] 复位异常: {str(e)}")
+ 
+     def _start_measurement(self):
+         """开始测量 - 发送控制命令启动下位机"""
+         direction = self._dir_value
++        # 限位保护：500mm边界禁止前进
++        try:
++            if direction == 1 and self._display_mm() >= 500.0:
++                self.chat_display.append("[限位] 已到达500mm边界，禁止前进")
++                return
++        except Exception as e:
++            self.chat_display.append(f"[限位] 检查异常: {e}")
+         speed = self.speed_input.value()
+         frame = self.serial_protocol.build_tx_frame(dir=direction, speed=speed, estop=0, reset=0)
+         success = self.serial_protocol.send_control(direction, speed)
+         self.is_measuring = True
+         self._last_voice_db = None
++        # 刷新缓存配置（用户可能修改了修正值/初始读数）
++        self._refresh_cached_config()
++
+         self.start_measure_btn.setEnabled(False)
+         self.stop_measure_btn.setEnabled(True)
+         # 启动实时图表更新
+@@ -1048,19 +1120,8 @@ class PreviewWindow(QMainWindow):
+         status = "成功" if success else "失败"
+         self._log(f"[TX] 开始测量 {status} | 方向={'前进' if direction else '后退'}, 速度={speed} | {frame.hex(' ').upper()}")
+ 
+-        # 启动定时急停
+-        timer_sec = self.timer_input.value()
+-        if timer_sec > 0:
+-            self._auto_estop_remaining = timer_sec
+-            self._auto_estop_timer.start(1000)  # 每秒更新
+-            self._update_countdown_label()
+-            self._log(f"[SYS] 定时急停已启动 | {timer_sec}秒后自动停止")
+-
+     def _stop_measurement(self):
+         """停止测量 - 发送急停帧给下位机"""
+-        # 停止定时急停
+-        self._stop_auto_estop_timer()
+-
+         frame = self.serial_protocol.build_tx_frame(dir=0, speed=0, estop=1, reset=0)
+         success = self.serial_protocol.send_frame(frame)  # 只发 1 次
+         self.is_measuring = False
+@@ -1073,27 +1134,6 @@ class PreviewWindow(QMainWindow):
+         # 刷新图表显示最终波形
+         self._draw_chart(show_markers=True)
+ 
+-    def _auto_estop_tick(self):
+-        """定时倒计时 → 到时间停止测量"""
+-        self._auto_estop_remaining -= 1
+-        self._update_countdown_label()
+-
+-        if self._auto_estop_remaining <= 0:
+-            self._auto_estop_timer.stop()
+-            self._log("[SYS] 定时到 - 停止测量")
+-            self._stop_measurement()
+-
+-    def _stop_auto_estop_timer(self):
+-        """停止定时急停计时器"""
+-        if self._auto_estop_timer.isActive():
+-            self._auto_estop_timer.stop()
+-            self._auto_estop_remaining = 0
+-            self.timer_countdown_label.setText("")
+-
+-    def _update_countdown_label(self):
+-        """更新倒计时显示"""
+-        self.timer_countdown_label.setText(f"{self._auto_estop_remaining}s")
+-
+     def _on_serial_data(self, voice_db: float, time_s: float):
+         """串口数据接收回调（线程安全）"""
+         self.serial_data_received.emit(voice_db, time_s)
+@@ -1105,51 +1145,69 @@ class PreviewWindow(QMainWindow):
+             self._response_timer.stop()
+             self._log("[RX] 下位机响应正常")
+ 
+-        # 始终计算当前距离，供到达检测使用
+-        # 移动中使用减速后的实际速度，而非界面速度
+-        if getattr(self, '_move_target_cm', None) is not None and getattr(self, '_move_phase', 0) == 1:
+-            speed = max(30, getattr(self, '_move_full_speed', 128) // 4)
+-        else:
+-            speed = self.speed_input.value()
+-        try:
+-            correction = float(self.corr_input.text())
+-        except ValueError:
+-            correction = 0.00857
+-        dist_cm = time_s * speed * correction
++        # 始终计算当前距离，供到达检测使用（使用缓存修正值，避免每次解析UI）
++        speed = self.speed_input.value()
++        dist_cm = time_s * speed * self._cached_correction
+ 
+-        # ── 里程计累积：根据移动方向加减 ──
++        # ── 里程计累积：只在主动移动或测量时更新 ──
+         if not hasattr(self, '_odometer_cm'):
+             self._odometer_cm = 0.0
+             self._odometer_base = 0.0
+-        prev_odo = self._odometer_cm
+-        # 归零检测：dist突然远小于之前里程(硬件计数器被急停重置)，只触发一次
+-        if dist_cm < prev_odo * 0.3 and prev_odo > 1.0 and not getattr(self, '_odo_reset_done', False):
+-            self._odometer_base = prev_odo
+-            self._odo_reset_done = True
+-            self.chat_display.append(f"[里程计] 计数器归零，基值={self._odometer_base:.2f}cm")
+-        # 新数据是增量，方向决定加减
+-        move_dir = getattr(self, '_move_direction', 1)  # 1=前进, 0=后退
+-        if move_dir == 0:
+-            self._odometer_cm = self._odometer_base - dist_cm
+-        else:
+-            self._odometer_cm = self._odometer_base + dist_cm
+-        self._last_distance_cm = self._odometer_cm
+-
+-        # 已停靠在极小值点时，保持停靠位置不变
+-        if getattr(self, '_move_target_cm', None) is None and getattr(self, '_stopped_at_cm', None) is not None:
+-            self._odometer_cm = self._stopped_at_cm
+-            self._odometer_base = self._stopped_at_cm
+-            self._last_distance_cm = self._stopped_at_cm
+-
+-        # ── 限位保护：超过500mm自动急停 ──
+-        limit_mm = self._odometer_cm * 10.0
+-        if limit_mm > 500.0 and not getattr(self, '_limit_stopped', False):
+-            self._limit_stopped = True
+-            self.chat_display.append(f"[限位] 距离 {limit_mm:.1f}mm 超过 500mm，自动停止测量并急停")
+-            self._stop_measurement()
+-            self._send_estop()
+-            self._move_timer.stop()
+-            self._move_target_cm = None
++            self._last_distance_cm = 0.0
++        active = self.is_measuring
++        if active:
++            prev_odo = self._odometer_cm
++            # 归零检测：dist突然远小于之前里程(硬件计数器被急停重置)，只触发一次
++            if dist_cm < prev_odo * 0.3 and prev_odo > 1.0 and not getattr(self, '_odo_reset_done', False):
++                self._odometer_base = prev_odo
++                self._odo_reset_done = True
++                self.chat_display.append(f"[里程计] 计数器归零，基值={self._odometer_base:.2f}cm")
++            # 新数据是增量，方向决定加减
++            move_dir = self._dir_value  # 1=前进, 0=后退（使用控制面板方向）
++            if move_dir == 0:
++                self._odometer_cm = self._odometer_base - dist_cm
++            else:
++                self._odometer_cm = self._odometer_base + dist_cm
++            self._last_distance_cm = self._odometer_cm
++
++
++
++        # ── 限位保护：500mm 和初始读数(零点)作为前后边界 ──
++        init_reading = self._cached_init_reading
++        try:
++            display_mm = self._display_mm()
++            moving = self.is_measuring
++            # 前端边界：超过500mm急停，自动切换为后退
++            if display_mm > 500.0 and moving:
++                self._dir_value = 0
++                self._update_dir_btn()
++                self.chat_display.append(f"[限位] 距离 {display_mm:.1f}mm 超过 500mm，自动急停 (方向已切换为后退)")
++                self._stop_measurement()
++                self._send_estop()
++            # 后端边界：后退到达初始读数时弹出提示
++            if display_mm <= init_reading and moving and self._dir_value == 0 and not getattr(self, '_zero_dialog_shown', False):
++                self._zero_dialog_shown = True
++                # 先急停，再弹窗询问
++                self._stop_measurement()
++                self._send_estop()
++                reply = QMessageBox.question(
++                    self, "零点限位",
++                    f"已到达初始读数({init_reading:.1f}mm，当前{display_mm:.1f}mm)\n\n是否继续后退？",
++                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No
++                )
++                if reply == QMessageBox.Yes:
++                    self.chat_display.append("[限位] 用户选择继续后退，零点限位已解除")
++                    self._dir_value = 0
++                    self._update_dir_btn()
++                else:
++                    self.chat_display.append("[限位] 已到达初始读数，方向已切换为前进")
++                    self._dir_value = 1
++                    self._update_dir_btn()
++            # 回到初始读数以上时重置弹窗标记
++            if display_mm > init_reading and getattr(self, '_zero_dialog_shown', False):
++                self._zero_dialog_shown = False
++        except Exception as e:
++            self.chat_display.append(f"[限位] 异常: {e}")
+ 
+         if self.is_measuring:
+             # 合并相邻声压相同的点
+@@ -1157,22 +1215,24 @@ class PreviewWindow(QMainWindow):
+                 return
+             self._last_voice_db = voice_db
+ 
+-            self.distance_data.append(dist_cm)
++            # 存储累积位置（而非原始增量），消除里程计回绕/方向切换的不一致
++            cumulative_cm = self._odometer_cm
++            self.distance_data.append(cumulative_cm)
+             self.voice_data.append(voice_db)
+             self.time_data.append(time_s)
+-            self._log(f"[RX] 数据 | 距离={dist_cm:.2f}cm, 声压={voice_db:.2f}dB, 时间={time_s:.2f}s")
++            self._log(f"[RX] 数据 | 距离={cumulative_cm:.2f}cm, 声压={voice_db:.2f}dB, 时间={time_s:.2f}s")
+ 
+             # 更新表格
+             row = self.data_table.rowCount()
+             self.data_table.insertRow(row)
+             self.data_table.setItem(row, 0, QTableWidgetItem(str(row + 1)))
+-            self.data_table.setItem(row, 1, QTableWidgetItem(f"{dist_cm:.2f}"))
++            self.data_table.setItem(row, 1, QTableWidgetItem(f"{cumulative_cm:.2f}"))
+             self.data_table.setItem(row, 2, QTableWidgetItem(f"{voice_db:.2f}"))
+             self.data_table.setItem(row, 3, QTableWidgetItem(f"{time_s:.2f}"))
+             self.data_table.scrollToBottom()
+ 
+             # 更新实时数据卡片
+-            self.realtime_cards["距离"].setText(f"{dist_cm:.2f} cm")
++            self.realtime_cards["距离"].setText(f"{cumulative_cm:.2f} cm")
+             self.realtime_cards["声压"].setText(f"{voice_db:.2f} dB")
+             self.realtime_cards["数据点"].setText(str(len(self.distance_data)))
+         else:
+@@ -1254,10 +1314,11 @@ class PreviewWindow(QMainWindow):
+     def _on_correction_changed(self):
+         """修正值输入框编辑完成时保存"""
+         self._save_config()
++        self._refresh_cached_config()
+         self._log(f"[配置] 修正值已更新: {self.corr_input.text()}")
+ 
+     def _on_init_reading_changed(self):
+-        """初始读数输入框编辑完成时校验"""
++        """初始读数输入框编辑完成时校验，并将当前位置设为初始位置"""
+         STANDARD = 121.70
+         try:
+             val = float(self.init_read_input.text())
+@@ -1271,305 +1332,28 @@ class PreviewWindow(QMainWindow):
+             self.init_read_input.setText(f"{STANDARD:.2f}")
+             self._init_read_error_count += 1
+             return
+-        self.chat_display.append(f"[配置] 初始读数已更新: {val:.2f}mm")
++        # 将当前位置设为初始位置（里程计归零，默认前进方向）
++        self._sync_position(0.0)
++        self._refresh_cached_config()
++        self._zero_dialog_shown = False
++        self._dir_value = 1
++        self._update_dir_btn()
++        self.chat_display.append(f"[配置] 初始读数已更新: {val:.2f}mm，当前位置已设为初始位置")
++        # 重绘图表：init_reading 变化会整体平移波形显示
++        self._draw_chart(show_markers=True)
+ 
+     def _refresh_init_reading(self):
+-        """刷新按钮：恢复初始读数为出厂设置 121.70mm"""
++        """刷新按钮：恢复初始读数为出厂设置 121.70mm，并将当前位置设为初始位置"""
+         self.init_read_input.setText("121.70")
+         self._did_refresh = True
+-        self.chat_display.append("[操作] 初始读数已恢复出厂设置 121.70mm")
+-
+-    # ═══ 极小值点定位 ═══
+-
+-    def _find_min_point(self):
+-        """寻找极小值点：优先从拟合曲线找，否则从原始数据中找所有谷底，定位最近的一个"""
+-        import numpy as np
+-        from scipy import signal as scipy_signal
+-
+-        if len(self.distance_data) < 5:
+-            self.chat_display.append("[系统] 数据点不足，至少需要5个点")
+-            return
+-
+-        # 优先使用拟合曲线，否则使用原始数据
+-        if self.fit_result and self.fit_result.get('plot_x') and len(self.fit_result['plot_x']) >= 5:
+-            plot_x = np.array(self.fit_result['plot_x'])
+-            plot_y = np.array(self.fit_result['plot_y'])
+-            source = "拟合曲线"
+-        else:
+-            # 原始数据需要和当前位置用同一套修正值，所以直接从 distance_data 取
+-            plot_x = np.array(self.distance_data)
+-            plot_y = np.array(self.voice_data)
+-            source = "原始数据"
+-
+-        if len(plot_x) < 5:
+-            self.chat_display.append("[系统] 数据不足")
+-            return
+-
+-        # 先找所有候选谷底（找 -plot_y 的峰 = plot_y 的谷）
+-        valley_idx, _ = scipy_signal.find_peaks(-plot_y, distance=5)
+-        if len(valley_idx) == 0:
+-            self.chat_display.append("[系统] 未检测到极小值点")
+-            return
+-
+-        # ── 振幅过滤：极小值必须在信号下半区（真正的谷底，不是峰顶） ──
+-        y_mid = (plot_y.max() + plot_y.min()) / 2.0
+-        amp_keep = plot_y[valley_idx] < y_mid
+-        valley_idx = valley_idx[amp_keep]
+-        removed_amp = np.sum(~amp_keep)
+-        if len(valley_idx) == 0:
+-            self.chat_display.append("[系统] 候选谷底均未通过振幅验证（声压偏高）")
+-            return
+-
+-        valley_x = plot_x[valley_idx]
+-
+-        # ── 通过谷底间隔剔除异常点 ──
+-        if len(valley_x) >= 3:
+-            gaps = np.diff(valley_x)
+-            median_gap = np.median(gaps)
+-
+-            keep = np.ones(len(valley_x), dtype=bool)
+-            for i in range(len(valley_x)):
+-                left_ok = True
+-                if i > 0:
+-                    left_ok = 0.4 < gaps[i-1] / median_gap < 2.5
+-                right_ok = True
+-                if i < len(gaps):
+-                    right_ok = 0.4 < gaps[i] / median_gap < 2.5
+-                if not left_ok and not right_ok:
+-                    keep[i] = False
+-                elif (i == 0 and not right_ok and gaps[i] > median_gap * 2.0) or \
+-                     (i == len(valley_x) - 1 and not left_ok and gaps[i-1] > median_gap * 2.0):
+-                    keep[i] = False
+-
+-            removed_gap = len(valley_x) - np.sum(keep)
+-            valley_x = valley_x[keep]
+-            if removed_gap > 0 or removed_amp > 0:
+-                total_removed = removed_amp + removed_gap
+-                self.chat_display.append(f"[系统] 剔除 {total_removed} 个异常谷底 (振幅{removed_amp}+间隔{removed_gap}, 中位间隔={median_gap:.2f}cm)")
+-
+-        # ── 升序排列：从小到大，便于空间导航 ──
+-        self._min_points_list = sorted(valley_x)
+-
+-        # 找到最近当前位置的极小值点（全局最近）
+-        current_dist = self._last_distance_cm
+-        nearest_idx = int(np.argmin(np.abs(np.array(self._min_points_list) - current_dist)))
+-        self._current_min_index = nearest_idx
+-
+-        # 更新输入框（cm -> mm + 初始读数）
+-        self._update_min_point_display()
+-
+-        # 初始化读数记录（等待操作者输入）
+-        if hasattr(self, 'min_point_input'):
+-            self._min_point_readings = []
+-
+-        self.chat_display.append(f"[操作] 从{source}找到 {len(self._min_points_list)} 个极小值点，"
+-                  f"当前第 {nearest_idx+1} 个，距离={self._min_points_list[nearest_idx]:.2f}cm")
+-        self._draw_chart(show_markers=True)
+-        # 初始化移动方向（等待操作者点击导航按钮）
+-        self._move_direction = 1  # 默认前进
+-
+-    def _update_min_point_display(self):
+-        """更新极小值点读数输入框"""
+-        if self._current_min_index < 0 or self._current_min_index >= len(self._min_points_list):
+-            return
+-
+-        min_cm = self._min_points_list[self._current_min_index]
+-        try:
+-            init_read = float(self.init_read_input.text())
+-        except (ValueError, AttributeError):
+-            init_read = 121.70
+-        min_mm = min_cm * 10.0 + init_read
+-
+-        if hasattr(self, 'min_point_input'):
+-            self.min_point_input.setValue(round(min_mm, 1))
+-        self.chat_display.append(f"[极小值] 位置={min_mm:.1f}mm (距离{min_cm:.2f}cm + 初始读数{init_read:.1f}mm)")
+-
+-    def _prev_min_point(self):
+-        """上一个极小值点：往零点方向最近的一个（< 当前位置的最大值）"""
+-        if not self._min_points_list:
+-            self._find_min_point()
+-            return
+-        # 只有已到达当前极小值点时才记录读数
+-        if getattr(self, '_arrived_at_current', False):
+-            if hasattr(self, 'min_point_input'):
+-                val = self.min_point_input.value()
+-                self._min_point_readings.extend([val, val, val])
+-                self.chat_display.append(f"[记录] 极小值点读数已记录: {val:.1f}mm (三次)")
+-        else:
+-            self.chat_display.append("[警告] 尚未到达当前极小值点，读数未记录")
+-
+-        current_cm = self._last_distance_cm
+-        # 找小于当前位置的最大值（往零点方向最近的）
+-        smaller = [x for x in self._min_points_list if x < current_cm - 0.05]
+-        if smaller:
+-            target_cm = max(smaller)
+-        else:
+-            self.chat_display.append(f"[极小值] 已到最小极小值点，无法继续后退 (当前位置={current_cm:.2f}cm)")
+-            return
+-        self._current_min_index = self._min_points_list.index(target_cm)
+-        self._arrived_at_current = False  # 新目标，尚未到达
+-        self._update_min_point_display()
+-        self.chat_display.append(f"[极小值] 后退到上一个 → 距离={target_cm:.2f}cm (当前位置={current_cm:.2f}cm)")
+-        self._draw_chart(show_markers=True)
+-        self._move_to_target()
+-
+-    def _next_min_point(self):
+-        """下一个极小值点：远离零点方向最近的一个（> 当前位置的最小值）"""
+-        if not self._min_points_list:
+-            self._find_min_point()
+-            return
+-        # 只有已到达当前极小值点时才记录读数
+-        if getattr(self, '_arrived_at_current', False):
+-            if hasattr(self, 'min_point_input'):
+-                val = self.min_point_input.value()
+-                self._min_point_readings.extend([val, val, val])
+-                self.chat_display.append(f"[记录] 极小值点读数已记录: {val:.1f}mm (三次)")
+-        else:
+-            self.chat_display.append("[警告] 尚未到达当前极小值点，读数未记录")
+-
+-        current_cm = self._last_distance_cm
+-        # 找大于当前位置的最小值（远离零点方向最近的）
+-        larger = [x for x in self._min_points_list if x > current_cm + 0.05]
+-        if larger:
+-            target_cm = min(larger)
+-        else:
+-            self.chat_display.append(f"[极小值] 已到最大极小值点，无法继续前进 (当前位置={current_cm:.2f}cm)")
+-            return
+-        self._current_min_index = self._min_points_list.index(target_cm)
+-        self._arrived_at_current = False  # 新目标，尚未到达
+-        self._update_min_point_display()
+-        self.chat_display.append(f"[极小值] 前进到下一个 → 距离={target_cm:.2f}cm (当前位置={current_cm:.2f}cm)")
+-        self._draw_chart(show_markers=True)
+-        self._move_to_target()
+-
+-    def _move_to_target(self):
+-        """控制小车移动到当前选中的极小值点（两段式：快速靠近→减速停靠）"""
+-        if self._current_min_index < 0 or self._current_min_index >= len(self._min_points_list):
+-            return
+-        if not self.serial_protocol.is_connected:
+-            self.chat_display.append("[极小值] 串口未连接，无法移动小车")
+-            return
+-
+-        # 停止当前正在进行的移动（但跳过500ms内的新移动，防快速连点）
+-        if self._move_target_cm is not None:
+-            move_age = time.time() - getattr(self, '_move_start_time', 0)
+-            if move_age > 0.5:
+-                self._move_timer.stop()
+-                self._send_estop()
+-                self.chat_display.append("[极小值] 中断当前移动，切换目标")
+-            else:
+-                self.chat_display.append("[极小值] 移动刚开始，忽略本次点击")
+-                return
+-
+-        # 先解除位置冻结，获取实时位置
+-        self._stopped_at_cm = None
+-
+-        target_cm = self._min_points_list[self._current_min_index]
+-        current_cm = self._last_distance_cm
+-
+-        # 安全检查：如果当前位置为0或明显异常，拒绝移动
+-        if current_cm < 0.1:
+-            self.chat_display.append(f"[警告] 当前位置({current_cm:.2f}cm)异常，无法移动。请确认串口已连接并正在接收数据。")
+-            return
+-
+-        # 下限保护：不能后退到零点(121.7mm)以下
+-        if target_cm < 0:
+-            self.chat_display.append(f"[警告] 目标位置({target_cm:.2f}cm)超出范围，无法移动")
+-            return
+-
+-        # 判断方向
+-        if target_cm > current_cm:
+-            direction = 1  # 前进
+-        else:
+-            direction = 0  # 后退
+-
+-        speed = self.speed_input.value()
+-        self._move_target_cm = target_cm
+-        self._move_direction = direction
+-        self._move_full_speed = speed
+-        self._move_phase = 0  # 0=快速, 1=减速靠近
+-        self._move_start_time = time.time()
+-        self._move_last_data_cm = current_cm
+-        self._last_move_diff = None
+-        self._arrived_at_current = False  # 尚未到达，禁止记录读数
+-        self._odo_reset_done = False  # 允许下次归零检测
+-        self._limit_stopped = False   # 允许限位检测
+-
+-        self.chat_display.append(f"[极小值] 移动小车: {current_cm:.2f}cm → {target_cm:.2f}cm "
+-                               f"(方向={'前进' if direction else '后退'}, 速度={speed})")
+-
+-        # 全速出发，位置检测式减速
+-        self._send_control(direction)
+-        self._move_timer.start()
+-
+-    def _on_slowdown(self):
+-        """减速定时器回调：时间到，发送低速指令"""
+-        if self._move_target_cm is None or self._move_phase != 0:
+-            return  # 已经到达或已经减速
+-        slow_speed = max(30, self._move_full_speed // 4)
+-        self._move_phase = 1
+-        self.chat_display.append(f"[极小值] 减速至 {slow_speed}")
+-        self._send_control_raw(self._move_direction, slow_speed)
+-
+-    def _check_move_arrival(self):
+-        """检查小车是否到达目标极小值点"""
+-        if self._move_target_cm is None:
+-            self._move_timer.stop()
+-            return
+-
+-        current_cm = self._last_distance_cm
+-        diff = abs(current_cm - self._move_target_cm)
+-        elapsed = time.time() - getattr(self, '_move_start_time', time.time())
+-        phase = getattr(self, '_move_phase', 0)
+-
+-        # 刷新图表
++        self._sync_position(0.0)
++        self._refresh_cached_config()
++        self._zero_dialog_shown = False
++        self._dir_value = 1
++        self._update_dir_btn()
++        self.chat_display.append("[操作] 初始读数已恢复出厂设置 121.70mm，当前位置已设为初始位置")
+         self._draw_chart(show_markers=True)
+ 
+-        # 起步保护：0.3秒内不检查（给硬件响应时间）
+-        if elapsed < 0.3:
+-            return
+-
+-        # 数据停滞：3秒内位置没变化则急停
+-        last_data = getattr(self, '_move_last_data_cm', current_cm)
+-        if abs(current_cm - last_data) < 0.02 and elapsed > 3:
+-            self.chat_display.append(f"[极小值] 数据停滞({elapsed:.0f}s)，急停")
+-            self._move_timer.stop()
+-            self._move_target_cm = None
+-            self._send_estop()
+-            return
+-        if abs(current_cm - last_data) >= 0.02:
+-            self._move_last_data_cm = current_cm
+-
+-        # 超时保护：20秒
+-        if elapsed > 20:
+-            self.chat_display.append(f"[极小值] 移动超时，急停")
+-            self._move_timer.stop()
+-            self._move_target_cm = None
+-            self._send_estop()
+-            return
+-
+-        # 靠近减速：距目标 < 5cm 且尚未减速
+-        if phase == 0 and diff < 5.0:
+-            slow_speed = max(30, self._move_full_speed // 4)
+-            self._move_phase = 1
+-            self.chat_display.append(f"[极小值] 靠近目标({diff:.1f}cm)，减速至 {slow_speed}")
+-            self._send_control_raw(self._move_direction, slow_speed)
+-
+-        # 到达检测
+-        if diff < 0.5:  # 5mm 内视为到达
+-            self.chat_display.append(f"[极小值] 到达目标 {self._move_target_cm:.2f}cm (偏差{diff*10:.1f}mm, 耗时{elapsed:.1f}s)")
+-            self._move_timer.stop()
+-            self._send_estop()
+-            # 校准位置到精确目标值
+-            self._stopped_at_cm = self._move_target_cm
+-            self._last_distance_cm = self._move_target_cm
+-            self._odometer_cm = self._move_target_cm
+-            self._odometer_base = self._move_target_cm
+-            self._move_target_cm = None
+-            self._arrived_at_current = True
+-            self._update_min_point_display()
+-            self._draw_chart(show_markers=True)
+-
+     # ═══ AI 回调 ═══
+ 
+     def _on_ai_token(self, token: str):
+@@ -1622,14 +1406,22 @@ class PreviewWindow(QMainWindow):
+ 
+     def _handle_ai_complete(self, response: str):
+         """处理 AI 完成 - 丢弃 PLAN_JSON 缓冲，解析计划"""
+-        # 丢弃残留缓冲（[PLAN_JSON 相关未显示的内容）
+         self._plan_buf = ""
+ 
++        # Task 模式重复检测：连续3次相同响应则终止
++        if self._task_mode:
++            stripped = response.strip()
++            self._task_response_history.append(stripped)
++            if len(self._task_response_history) >= 3 and \
++               self._task_response_history[-1] == self._task_response_history[-2] == self._task_response_history[-3]:
++                self._task_mode = False
++                self.chat_display.append(f"[Task] 检测到重复输出，自动停止: {self._task_goal}")
++                return
++
+         if "[PLAN_JSON]" in response:
+             try:
+                 plan_part = response.split("[PLAN_JSON]")[1].strip()
+ 
+-                # 通过计算大括号匹配来提取完整 JSON
+                 if plan_part.startswith('{'):
+                     brace_count = 0
+                     end_pos = 0
+@@ -1647,16 +1439,22 @@ class PreviewWindow(QMainWindow):
+                         plan = json.loads(plan_str)
+                         self.current_plan = plan
+ 
+-                        # 自动执行计划
+                         self._execute_plan_from_chat(plan)
+                     else:
+                         self.chat_display.append("\n[系统] JSON 格式不完整")
++                        self._task_mode = False
+                 else:
+                     self.chat_display.append("\n[系统] 未找到有效的计划 JSON")
++                    self._task_mode = False
+             except (json.JSONDecodeError, IndexError) as e:
+                 self.chat_display.append(f"\n[系统] 计划解析失败: {str(e)}")
++                self._task_mode = False
+         else:
+             self.chat_display.append("")
++            # Task 模式且无 PLAN_JSON → 最终回答，结束循环
++            if self._task_mode:
++                self._task_mode = False
++                self.chat_display.append(f"[Task] 任务完成: {self._task_goal}")
+ 
+     def _on_ai_error(self, error: str):
+         """AI 错误回调"""
+@@ -1704,13 +1502,6 @@ class PreviewWindow(QMainWindow):
+         if self._chart_update_timer.isActive():
+             self._chart_update_timer.stop()
+ 
+-        # 停止定时急停
+-        self._stop_auto_estop_timer()
+-
+-        # 停止极小值点移动定时器
+-        if hasattr(self, '_move_timer') and self._move_timer.isActive():
+-            self._move_timer.stop()
+-
+         # 断开串口
+         if self.serial_protocol.is_connected:
+             self.serial_protocol.disconnect()
+@@ -1746,8 +1537,10 @@ class PreviewWindow(QMainWindow):
+ 
+         except json.JSONDecodeError as e:
+             self.chat_display.append(f"\n[系统] 计划解析失败: {str(e)}")
++            self._task_mode = False
+         except Exception as e:
+             self.chat_display.append(f"\n[系统] 计划执行失败: {str(e)}")
++            self._task_mode = False
+ 
+     def _execute_next_step(self):
+         """执行下一个步骤"""
+@@ -1757,6 +1550,9 @@ class PreviewWindow(QMainWindow):
+         if self._plan_step_index >= len(self._plan_steps):
+             if hasattr(self, 'exec_plan_btn'):
+                 self.exec_plan_btn.setEnabled(True)
++            # Task 模式：计划执行完毕，发送更新状态继续循环
++            if self._task_mode:
++                self._continue_task_loop()
+             return
+ 
+         step = self._plan_steps[self._plan_step_index]
+@@ -1778,6 +1574,20 @@ class PreviewWindow(QMainWindow):
+             self.speed_input.setValue(speed_val)
+             if self.serial_protocol.is_connected:
+                 self._send_control(self._dir_value)
++        elif action == 'set_temperature':
++            if hasattr(self, 'temp_input'):
++                self.temp_input.setValue(params.get('value', 30.0))
++        elif action == 'set_frequency':
++            if hasattr(self, 'freq_input'):
++                self.freq_input.setValue(params.get('value', 2.0))
++        elif action == 'set_correction':
++            if hasattr(self, 'corr_input'):
++                self.corr_input.setText(str(params.get('value', 0.008)))
++        elif action == 'set_init_reading':
++            if hasattr(self, 'init_read_input'):
++                self.init_read_input.setText(str(params.get('value', 121.70)))
++            # 触发初始读数变更（归零+方向重置）
++            self._on_init_reading_changed()
+         elif action == 'start_measurement':
+             self._start_measurement()
+         elif action == 'stop_measurement':
+@@ -1786,6 +1596,14 @@ class PreviewWindow(QMainWindow):
+             self._send_estop()
+         elif action == 'reset':
+             self._send_reset()
++        elif action in ('find_min_point', 'prev_min_point', 'next_min_point'):
++            self.chat_display.append(f"[系统] '{action}' 功能已移除，极小值点在测量时自动显示")
++        elif action == 'clear_data':
++            self._clear_data()
++        elif action == 'refresh_init':
++            self._refresh_init_reading()
++        elif action == 'generate_report':
++            self._open_report()
+         elif action == 'delay':
+             delay = params.get('seconds', 1.0)
+ 
+@@ -1798,6 +1616,25 @@ class PreviewWindow(QMainWindow):
+             # delay=0 时直接执行下一步，不递归
+             self._execute_next_step()
+ 
++    def _continue_task_loop(self):
++        """Task 模式：计划执行完后发送更新状态继续循环"""
++        self._task_iterations += 1
++        if self._task_iterations >= self._task_max:
++            self.chat_display.append(f"[Task] 已达最大迭代次数({self._task_max})，停止")
++            self._task_mode = False
++            return
++
++        status = self._get_status_context()
++        prompt = f"{status}\n\nTask迭代{self._task_iterations}/{self._task_max}。目标: {self._task_goal}\n\n上一步操作已完成。请检查当前状态，判断目标是否达成。如需继续，生成下一步PLAN_JSON；如已完成，直接回答总结。"
++        rag_context = ""
++        try:
++            rag_context = self.ai_thread.rag_manager.get_context(self._task_goal)
++        except Exception:
++            pass
++        self.current_ai_response = ""
++        self._plan_buf = ""
++        self.ai_thread.send_message(prompt, rag_context=rag_context)
++
+     # ═══ 数据管理方法 ═══
+ 
+     def _open_report(self):
+@@ -1808,14 +1645,20 @@ class PreviewWindow(QMainWindow):
+         init_reading = float(self.init_read_input.text()) if hasattr(self, 'init_read_input') else 121.70
+         temperature = self.temp_input.value() if hasattr(self, 'temp_input') else 30.0
+ 
+-        # 记录当前极小值点读数（如果已到达且尚未记录）
+-        if hasattr(self, 'min_point_input') and hasattr(self, '_min_point_readings'):
+-            val = self.min_point_input.value()
+-            if getattr(self, '_arrived_at_current', False) and val > 0:
+-                # 检查是否已记录过（最后3个值相同则跳过）
+-                if len(self._min_point_readings) < 3 or abs(val - self._min_point_readings[-1]) > 0.05:
+-                    self._min_point_readings.extend([val, val, val])
+-                    self.chat_display.append(f"[记录] 极小值点读数已记录: {val:.1f}mm (三次)")
++        # 懒加载标准数据库 & 查询当前温度/频率的标准插值点
++        if self._standards_manager is None:
++            try:
++                from .standards_manager import get_standards_manager
++                self._standards_manager = get_standards_manager()
++            except Exception as e:
++                print(f"[系统] 标准数据库加载失败: {e}", flush=True)
++                self._standards_manager = None
++
++        self._standard_point = None
++        if self._standards_manager is not None:
++            self._standard_point = self._standards_manager.query(temperature, freq_khz * 1000.0)
++
++
+ 
+         dlg = ExperimentReportDialog(
+             self,
+@@ -1833,6 +1676,9 @@ class PreviewWindow(QMainWindow):
+             min_points_list=list(self._min_points_list) if hasattr(self, '_min_points_list') else [],
+             init_reading=init_reading,
+             temperature=temperature,
++            # 标准数据库
++            standards_manager=getattr(self, '_standards_manager', None),
++            standard_point=getattr(self, '_standard_point', None),
+         )
+         dlg.exec_()
+ 
+@@ -1985,18 +1831,15 @@ class PreviewWindow(QMainWindow):
+             print(f"[main] 知识库加载失败: {e}", file=sys.stderr, flush=True)
+ 
+     def _clear_data(self):
+-        """清空数据"""
++        """清空波形图（不重置位置/初始读数）"""
+         self._last_voice_db = None
+-        self._last_distance_cm = 0.0
+-        self._odometer_cm = 0.0
+-        self._odometer_base = 0.0
+         self._odo_reset_done = False
+-        self._limit_stopped = False
+-        self._stopped_at_cm = None
+-        self._last_move_diff = None
++        self._zero_dialog_shown = False
+         self._min_points_list = []
+-        self._current_min_index = -1
+-        self._arrived_at_current = False
++        # 清空极小值点表格
++        if hasattr(self, 'min_table'):
++            for i in range(4):
++                self.min_table.item(1, i).setText("—")
+         self.distance_data.clear()
+         self.voice_data.clear()
+         self.time_data.clear()
+@@ -2010,7 +1853,7 @@ class PreviewWindow(QMainWindow):
+         self.realtime_cards["距离"].setText("— cm")
+         self.realtime_cards["声压"].setText("— dB")
+         self.realtime_cards["数据点"].setText("0")
+-        self.chat_display.append("[系统] 数据已清空")
++        self.chat_display.append("[系统] 波形图已清空")
+         # 清空图表
+         self.ax.clear()
+         self.ax.set_xlabel("距离 (mm)", color='#80868e', fontsize=10)
+@@ -2022,6 +1865,405 @@ class PreviewWindow(QMainWindow):
+             spine.set_color('#2d323a')
+         self.canvas.draw()
+ 
++    def _record_data_group(self):
++        """记录整组数据：当前温度、频率、前4个极小值点读数，计算波长/声速/误差"""
++        import numpy as np
++
++        temp = self.temp_input.value()
++        freq_khz = self.freq_input.value()
++        freq_hz = freq_khz * 1000.0
++
++        # 获取前4个极小值点读数(mm)
++        pts = getattr(self, '_min_points_list', [])
++        try:
++            init_read = float(self.init_read_input.text())
++        except (ValueError, AttributeError):
++            init_read = 121.70
++
++        if len(pts) < 4:
++            self.chat_display.append("[警告] 极小值点不足4个，请增加测量范围")
++            return
++
++        # 读数：优先从表格手动输入读取，否则用预测值
++        readings = []
++        for i in range(4):
++            val = None
++            # 尝试从表格读取（用户在表格中手动输入的优先）
++            if hasattr(self, 'min_table'):
++                txt = self.min_table.item(1, i).text().strip()
++                if txt and txt != "—":
++                    try:
++                        val = float(txt)
++                    except ValueError:
++                        pass
++            if val is None:
++                val = round(pts[i] * 10.0 + init_read, 1)
++            readings.append(val)
++
++        # 平均半波长 = 相邻极小值点间距的平均值 (mm)
++        gaps = [readings[i+1] - readings[i] for i in range(3)]
++        half_wl = np.mean(gaps)  # mm
++        wavelength = 2.0 * half_wl  # mm
++
++        # 实验声速 v = f × λ
++        # λ (mm) → λ (m): wavelength / 1000
++        # f (kHz) → f (Hz): freq_khz * 1000
++        # v (m/s) = (wavelength / 1000) * (freq_khz * 1000) = wavelength * freq_khz
++        v_exp = wavelength * freq_khz  # m/s
++
++        # 理论声速 v_theory = 331.3 + 0.606 * T (°C)
++        v_theory = 331.3 + 0.606 * temp
++
++        # 相对误差
++        error = abs(v_exp - v_theory) / v_theory * 100.0
++
++        record = {
++            'temp': temp,
++            'freq_khz': freq_khz,
++            'freq_hz': freq_hz,
++            'pts': readings,
++            'half_wl': round(half_wl, 2),
++            'wavelength': round(wavelength, 2),
++            'v_exp': round(v_exp, 2),
++            'v_theory': round(v_theory, 2),
++            'error': round(error, 2),
++        }
++        self._data_groups.append(record)
++
++        self.chat_display.append(
++            f"[记录] #{len(self._data_groups)} T={temp:.1f}°C f={freq_khz:.1f}kHz "
++            f"半波长={half_wl:.2f}mm λ={wavelength:.2f}mm "
++            f"v_exp={v_exp:.2f}m/s v_theory={v_theory:.2f}m/s 误差={error:.2f}%"
++        )
++
++    def _process_data_groups(self):
++        """打开数据组处理对话框：左侧表格 + 右侧温度-声速 & 频率-声速拟合图"""
++        import numpy as np
++
++        dialog = QDialog(self)
++        dialog.setWindowTitle("数据组处理")
++        dialog.resize(1420, 650)
++        dialog.setStyleSheet("QDialog { background-color: #1e2128; color: #c0c5ce; }")
++
++        main_layout = QVBoxLayout(dialog)
++        main_layout.setContentsMargins(0, 4, 0, 4)
++        main_layout.setSpacing(4)
++
++        # ── 上半部分：表格（左） + 图表（右） ──
++        top = QHBoxLayout()
++        top.setSpacing(6)
++
++        # 左侧表格（至少 16 行占位）
++        display_rows = max(len(self._data_groups), 16)
++        table = QTableWidget()
++        table.setRowCount(display_rows)
++        headers = ["序号", "温度(℃)", "频率(kHz)", "极值点1(mm)", "极值点2(mm)",
++                   "极值点3(mm)", "极值点4(mm)", "平均半波长(mm)", "波长(mm)",
++                   "实验声速(m/s)", "理论声速(m/s)", "相对误差(%)", "操作"]
++        table.setColumnCount(len(headers))
++        table.setHorizontalHeaderLabels(headers)
++        table.horizontalHeader().setMinimumSectionSize(60)  # 确保每列足够宽
++        table.setEditTriggers(QTableWidget.NoEditTriggers)
++        table.setSelectionBehavior(QTableWidget.SelectRows)
++        table.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
++        table.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
++        # 按内容宽度为每列分配空间，确保长文本不被截断
++        col_widths = [29, 55, 55, 72, 72, 72, 72, 88, 55, 84, 84, 80, 61]
++        for ci, w in enumerate(col_widths):
++            table.setColumnWidth(ci, w)
++        table.verticalHeader().setVisible(False)  # 隐藏行号列，序号列已包含
++        table.verticalHeader().setSectionResizeMode(QHeaderView.Stretch)
++        table.setAlternatingRowColors(True)
++        # "相对误差(%)" 表头文字向左偏移
++        last_header = table.horizontalHeaderItem(11)
++        if last_header:
++            last_header.setTextAlignment(Qt.AlignCenter)
++        # 单独为最后一列表头加一点左内边距微调
++        table.setStyleSheet(
++            "QTableWidget { background-color: #1a1d23; gridline-color: #3a3f47; color: #c0c5ce; "
++            "alternate-background-color: #21252d; }"
++            "QHeaderView::section { background-color: #2d323a; color: #a0a5ae; "
++            "border: 1px solid #3a3f47; padding: 2px 3px; font-weight: bold; font-size: 10px; }"
++            "QTableCornerButton::section { background-color: #2d323a; border: 1px solid #3a3f47; }"
++            "QTableWidget::item { border: 1px solid #2d323a; padding: 2px; }"
++        )
++        table.setMinimumWidth(927)
++        table.setMaximumWidth(927)
++
++        # 填充已有数据
++        def _fill_table():
++            """填充表格内容（不清空表头，只重建数据行）"""
++            for i in range(display_rows):
++                # 先移除旧的行内控件
++                old_widget = table.cellWidget(i, len(headers) - 1)
++                if old_widget:
++                    old_widget.deleteLater()
++                # 清空该行所有单元格
++                for j in range(len(headers)):
++                    item = table.item(i, j)
++                    if item:
++                        item.setText("")
++                    else:
++                        table.setItem(i, j, QTableWidgetItem(""))
++
++            for i, rec in enumerate(self._data_groups):
++                row = [
++                    str(i+1),
++                    f"{rec['temp']:.1f}",
++                    f"{rec['freq_khz']:.1f}",
++                    f"{rec['pts'][0]:.1f}",
++                    f"{rec['pts'][1]:.1f}",
++                    f"{rec['pts'][2]:.1f}",
++                    f"{rec['pts'][3]:.1f}",
++                    f"{rec['half_wl']:.2f}",
++                    f"{rec['wavelength']:.2f}",
++                    f"{rec['v_exp']:.2f}",
++                    f"{rec['v_theory']:.2f}",
++                    f"{rec['error']:.2f}",
++                ]
++                for j, val in enumerate(row):
++                    item = table.item(i, j)
++                    if item is None:
++                        item = QTableWidgetItem()
++                        table.setItem(i, j, item)
++                    item.setText(val)
++                    item.setTextAlignment(Qt.AlignCenter)
++                # 删除按钮
++                del_btn = QPushButton("删除")
++                del_btn.setFixedSize(40, 20)
++                del_btn.setStyleSheet(
++                    "QPushButton { background-color: #3d2020; border: 1px solid #ff4444; "
++                    "color: #ff8888; font-size: 9px; padding: 0; }"
++                    "QPushButton:hover { background-color: #5d2020; }"
++                )
++                del_btn.clicked.connect(lambda checked, di=i: _on_delete(di))
++                table.setCellWidget(i, len(headers) - 1, del_btn)
++
++            # 预填充剩余空行（保持网格线完整）
++            for i in range(len(self._data_groups), display_rows):
++                for j in range(len(headers)):
++                    item = table.item(i, j)
++                    if item is None:
++                        item = QTableWidgetItem()
++                        table.setItem(i, j, item)
++                    item.setText(str(i+1) if j == 0 else "")
++                    item.setTextAlignment(Qt.AlignCenter)
++
++        def _on_delete(idx: int):
++            """删除指定索引的数据组"""
++            if 0 <= idx < len(self._data_groups):
++                del self._data_groups[idx]
++                self.chat_display.append(f"[数据组] 已删除第{idx+1}组数据")
++                _fill_table()
++
++        _fill_table()
++        top.addWidget(table)
++
++        # 右侧图表（上下排列）
++        charts_v = QVBoxLayout()
++        charts_v.setSpacing(4)
++
++        temps = np.array([r['temp'] for r in self._data_groups]) if self._data_groups else np.array([])
++        freqs = np.array([r['freq_khz'] for r in self._data_groups]) if self._data_groups else np.array([])
++        v_exps = np.array([r['v_exp'] for r in self._data_groups]) if self._data_groups else np.array([])
++
++        # 温度-声速图（始终绘制）
++        fig1 = Figure(figsize=(3.5, 2.2), dpi=100)
++        fig1.set_facecolor('#1e2128')
++        ax1 = fig1.add_subplot(111, facecolor='#1e2128')
++        fit1 = self._draw_fit_chart(ax1, temps, v_exps, "温度 (℃)", "实验声速 (m/s)", "温度-声速")
++        canvas1 = FigureCanvas(fig1)
++
++        # 图表上方显示拟合方程
++        chart1_box = QVBoxLayout()
++        chart1_box.setSpacing(2)
++        eq1_label = QLabel()
++        eq1_label.setStyleSheet("color: #c0c5ce; font-size: 11px; padding: 2px 4px; background: transparent;")
++        if fit1 is not None:
++            slope, intercept, r2 = fit1
++            sign = '+' if intercept >= 0 else '-'
++            eq1_label.setText(f"y = {slope:.4f}x {sign} {abs(intercept):.4f}    R² = {r2:.4f}")
++        chart1_box.addWidget(eq1_label)
++        chart1_box.addWidget(canvas1)
++        charts_v.addLayout(chart1_box)
++
++        # 频率-声速图（始终绘制）
++        fig2 = Figure(figsize=(3.5, 2.2), dpi=100)
++        fig2.set_facecolor('#1e2128')
++        ax2 = fig2.add_subplot(111, facecolor='#1e2128')
++        fit2 = self._draw_fit_chart(ax2, freqs, v_exps, "频率 (kHz)", "实验声速 (m/s)", "频率-声速")
++        canvas2 = FigureCanvas(fig2)
++
++        chart2_box = QVBoxLayout()
++        chart2_box.setSpacing(2)
++        eq2_label = QLabel()
++        eq2_label.setStyleSheet("color: #c0c5ce; font-size: 11px; padding: 2px 4px; background: transparent;")
++        if fit2 is not None:
++            slope, intercept, r2 = fit2
++            sign = '+' if intercept >= 0 else '-'
++            eq2_label.setText(f"y = {slope:.4f}x {sign} {abs(intercept):.4f}    R² = {r2:.4f}")
++        chart2_box.addWidget(eq2_label)
++        chart2_box.addWidget(canvas2)
++        charts_v.addLayout(chart2_box)
++
++        top.addLayout(charts_v)
++        main_layout.addLayout(top, stretch=1)
++
++        # ── AI 实验结论 ──
++        conclusion_row = QHBoxLayout()
++        conclusion_row.setSpacing(6)
++
++        ai_conclusion_btn = QPushButton("AI生成实验结论")
++        ai_conclusion_btn.setFixedHeight(28)
++        ai_conclusion_btn.setStyleSheet(
++            "QPushButton { background-color: #2d2035; border: 1px solid #8a4ab4; "
++            "color: #c08ae8; font-size: 11px; padding: 0 10px; }"
++            "QPushButton:hover { background-color: #3d2045; }"
++        )
++        conclusion_text = QTextEdit()
++        conclusion_text.setReadOnly(True)
++        conclusion_text.setFixedHeight(70)
++        conclusion_text.setStyleSheet(
++            "QTextEdit { background-color: #1a1d23; color: #c0c5ce; border: 1px solid #2d323a; "
++            "font-size: 11px; padding: 4px; }"
++        )
++        conclusion_text.setPlaceholderText("点击「AI生成实验结论」自动分析数据并生成约100字结论...")
++
++        # 点击时生成结论
++        def on_generate_conclusion():
++            if not self._data_groups:
++                conclusion_text.setPlainText("请先记录整组数据后再生成结论。")
++                return
++            conclusion_text.setPlainText("AI 正在生成实验结论...")
++            # 构建数据摘要
++            import numpy as np
++            lines = []
++            for i, r in enumerate(self._data_groups):
++                lines.append(
++                    f"第{i+1}组: 温度={r['temp']:.1f}℃, 频率={r['freq_khz']:.1f}kHz, "
++                    f"实验声速={r['v_exp']:.2f}m/s, 理论声速={r['v_theory']:.2f}m/s, "
++                    f"相对误差={r['error']:.2f}%"
++                )
++            data_text = "\n".join(lines)
++            temps = np.array([r['temp'] for r in self._data_groups])
++            freqs = np.array([r['freq_khz'] for r in self._data_groups])
++            v_exps = np.array([r['v_exp'] for r in self._data_groups])
++            prompt = (
++                f"以下是声速测量实验的多组数据：\n{data_text}\n\n"
++                f"温度范围: {temps.min():.1f}~{temps.max():.1f}℃, "
++                f"频率范围: {freqs.min():.1f}~{freqs.max():.1f}kHz\n"
++                f"实验声速范围: {v_exps.min():.2f}~{v_exps.max():.2f}m/s\n\n"
++                f"请根据以上数据，写一段约100字的实验结论，包含：1)实验条件概述 2)声速测量结果 3)误差分析 4)结论评价。"
++                f"直接给出结论文字，不要加额外说明。"
++            )
++            self.ai_thread.send_message(prompt)
++
++            # 临时连接 AI 完成信号
++            def on_ai_done(response):
++                try:
++                    self.ai_complete.disconnect(on_ai_done)
++                except Exception:
++                    pass
++                conclusion_text.setPlainText(response.strip())
++            self.ai_complete.connect(on_ai_done)
++
++        ai_conclusion_btn.clicked.connect(on_generate_conclusion)
++        conclusion_row.addWidget(ai_conclusion_btn)
++        conclusion_row.addWidget(conclusion_text)
++        main_layout.addLayout(conclusion_row)
++
++        # ── 底部按钮 ──
++        btn_row = QHBoxLayout()
++        btn_row.addStretch()
++
++        export_btn = QPushButton("导出CSV")
++        export_btn.setStyleSheet(
++            "QPushButton { background-color: #2d3035; border: 1px solid #6a8ab4; "
++            "color: #8ab4e8; padding: 4px 12px; }"
++            "QPushButton:hover { background-color: #2d3540; }"
++        )
++        export_btn.clicked.connect(lambda: self._export_groups_csv(table))
++        btn_row.addWidget(export_btn)
++
++        clear_btn = QPushButton("清空记录")
++        clear_btn.setStyleSheet(
++            "QPushButton { background-color: #3d2020; border: 1px solid #b44a4a; "
++            "color: #e88a8a; padding: 4px 12px; }"
++            "QPushButton:hover { background-color: #4d2020; }"
++        )
++        clear_btn.clicked.connect(lambda: self._clear_groups(dialog, table))
++        btn_row.addWidget(clear_btn)
++
++        close_btn = QPushButton("关闭")
++        close_btn.clicked.connect(dialog.accept)
++        btn_row.addWidget(close_btn)
++
++        main_layout.addLayout(btn_row)
++        dialog.exec_()
++
++    def _draw_fit_chart(self, ax, x, y, xlabel, ylabel, title):
++        """在 axes 上绘制散点 + 线性拟合，返回 (slope, intercept, r2) 或 None"""
++        import numpy as np
++
++        # 散点
++        ax.scatter(x, y, c='#e8b44a', s=30, zorder=3)
++
++        # 线性拟合
++        fit_result = None
++        if len(x) >= 2:
++            fit = np.polyfit(x, y, 1)
++            slope, intercept = fit[0], fit[1]
++            y_pred = np.polyval(fit, x)
++            ss_res = np.sum((y - y_pred) ** 2)
++            ss_tot = np.sum((y - np.mean(y)) ** 2)
++            r2 = 1 - ss_res / ss_tot if ss_tot > 0 else 0
++
++            x_line = np.linspace(x.min(), x.max(), 50)
++            y_line = np.polyval(fit, x_line)
++            ax.plot(x_line, y_line, color='#6ab4e8', linewidth=1.5, zorder=2)
++
++            fit_result = (slope, intercept, r2)
++
++        ax.set_title(title, color='#c0c5ce', fontsize=9, pad=4)
++        ax.set_xlabel(xlabel, color='#80868e', fontsize=8)
++        ax.set_ylabel(ylabel, color='#80868e', fontsize=8)
++        ax.tick_params(colors='#5a5f67', labelsize=8)
++        ax.grid(True, alpha=0.15, color='#363b44')
++        for spine in ax.spines.values():
++            spine.set_color('#2d323a')
++        fig = ax.figure
++        fig.tight_layout()
++        return fit_result
++
++    def _export_groups_csv(self, table):
++        """导出数据组为 CSV"""
++        from PyQt5.QtWidgets import QFileDialog
++        path, _ = QFileDialog.getSaveFileName(self, "导出CSV", "data_groups.csv",
++                                               "CSV文件 (*.csv)")
++        if not path:
++            return
++        import csv
++        with open(path, 'w', newline='', encoding='utf-8-sig') as f:
++            writer = csv.writer(f)
++            # 写表头
++            headers = [table.horizontalHeaderItem(j).text()
++                       for j in range(table.columnCount())]
++            writer.writerow(headers)
++            # 写数据
++            for i in range(table.rowCount()):
++                row = [table.item(i, j).text() if table.item(i, j) else ""
++                       for j in range(table.columnCount())]
++                # 跳过全空行
++                if any(cell for cell in row):
++                    writer.writerow(row)
++        self.chat_display.append(f"[系统] 数据组已导出到 {path}")
++
++    def _clear_groups(self, dialog, table):
++        """清空数据组"""
++        self._data_groups.clear()
++        table.setRowCount(16)  # 保留占位行
++        self.chat_display.append("[系统] 数据组已清空")
++
+     @staticmethod
+     def _merge_duplicates(dist, voice):
+         """合并连续相同声压的点：距离取平均，声压保留"""
+@@ -2152,6 +2394,53 @@ class PreviewWindow(QMainWindow):
+ 
+         threading.Thread(target=_worker, daemon=True).start()
+ 
++    # ═══ 图表交互：平移 + 缩放 ═══
++
++    def _on_chart_press(self, event):
++        """鼠标按下 → 开始平移"""
++        if event.inaxes != self.ax:
++            return
++        if event.button != 1:  # 仅左键
++            return
++        self._pan_active = True
++        self._pan_x0 = event.xdata
++        self._pan_y0 = event.ydata
++        self._pan_xlim0 = self.ax.get_xlim()
++        self._pan_ylim0 = self.ax.get_ylim()
++
++    def _on_chart_release(self, event):
++        """鼠标释放 → 结束平移"""
++        self._pan_active = False
++
++    def _on_chart_motion(self, event):
++        """鼠标拖动 → 平移"""
++        if not self._pan_active:
++            return
++        if event.inaxes != self.ax:
++            return
++        if self._pan_x0 is None:
++            return
++        dx = event.xdata - self._pan_x0
++        dy = event.ydata - self._pan_y0
++        self.ax.set_xlim(self._pan_xlim0[0] - dx, self._pan_xlim0[1] - dx)
++        self.ax.set_ylim(self._pan_ylim0[0] - dy, self._pan_ylim0[1] - dy)
++        self.canvas.draw_idle()
++
++    def _on_chart_scroll(self, event):
++        """滚轮缩放（以鼠标位置为中心）"""
++        if event.inaxes != self.ax:
++            return
++        scale = 1.15 if event.button == 'up' else 1 / 1.15
++        xlim = self.ax.get_xlim()
++        ylim = self.ax.get_ylim()
++        xdata, ydata = event.xdata, event.ydata
++        # 以鼠标位置为中心缩放
++        self.ax.set_xlim(xdata - (xdata - xlim[0]) * scale,
++                         xdata + (xlim[1] - xdata) * scale)
++        self.ax.set_ylim(ydata - (ydata - ylim[0]) * scale,
++                         ydata + (ylim[1] - ydata) * scale)
++        self.canvas.draw_idle()
++
+     def _draw_chart(self, show_markers=False):
+         """统一的图表绘制方法
+ 
+@@ -2170,6 +2459,13 @@ class PreviewWindow(QMainWindow):
+         # 合并连续相同声压的点后绘制，横坐标转为 mm（原始 cm × 10 + 初始读数）
+         mx_raw, my = self._merge_duplicates(self.distance_data, self.voice_data)
+         mx = np.array(mx_raw) * 10.0 + init_reading
++
++        # 保存用户手动设置的视图范围（平移/缩放后），clear 后会丢失
++        if not show_markers:
++            prev_xlim = self.ax.get_xlim()
++            prev_ylim = self.ax.get_ylim()
++            had_data = len(self.ax.lines) > 0 or len(self.ax.collections) > 0
++
+         self.ax.clear()
+         self.ax.scatter(mx, my, c='#4a9eff', s=20, alpha=0.7, label='数据', zorder=5)
+ 
+@@ -2183,37 +2479,47 @@ class PreviewWindow(QMainWindow):
+                 self.ax.plot(fdist_mm, curve, color='#ff6b6b',
+                              linewidth=2, linestyle='-', label=f'拟合 {freq_khz:.1f}kHz', zorder=4)
+ 
+-        # 标注最高点和最低点（仅在完整模式）
++        # 标注最高点和最低点（仅在完整模式显示所有极小值点）
+         if show_markers and self.fit_result and len(mx) > 0:
+             max_idx = np.argmax(my)
+             min_idx = np.argmin(my)
+             self.ax.scatter([mx[max_idx]], [my[max_idx]], c='#ff6b6b', s=80, marker='^', zorder=6, label='最高点')
+             self.ax.scatter([mx[min_idx]], [my[min_idx]], c='#e8b44a', s=80, marker='v', zorder=6, label='最低点')
+ 
+-        # 标注极小值点（谷底）
+-        if self._min_points_list:
++        # 完整模式：自动检测极小值点（谷底）
++        if show_markers and not self._min_points_list and len(mx) >= 5:
++            from scipy import signal as scipy_signal
++            valley_idx, _ = scipy_signal.find_peaks(-my, distance=3)
++            if len(valley_idx) > 0:
++                y_mid = (my.max() + my.min()) / 2.0
++                valley_idx = valley_idx[my[valley_idx] < y_mid]  # 振幅过滤
++                if len(valley_idx) > 0:
++                    self._min_points_list = sorted((mx[valley_idx] - init_reading) / 10.0)  # mm→cm
++
++        # 标注预测极小值点（谷底）—— 绿色倒三角（仅在完整模式）
++        if show_markers and self._min_points_list:
+             min_pts_mm = np.array(self._min_points_list) * 10.0 + init_reading
+-            # 在拟合曲线上找对应的声压值（如果有拟合曲线则从曲线取值，否则从原始数据取）
+             if self.fit_result and self.fit_result.get('plot_y'):
+                 plot_x_full = np.array(self.fit_result['plot_x']) * 10.0 + init_reading
+                 plot_y_full = np.array(self.fit_result['plot_y'])
+                 min_y_vals = np.interp(min_pts_mm, plot_x_full, plot_y_full)
+             else:
+                 min_y_vals = np.interp(min_pts_mm, mx, my)
+-            # 绘制所有极小值点
+             self.ax.scatter(min_pts_mm, min_y_vals, c='#4ae85a', s=50, marker='v',
+-                           zorder=7, label=f'极小值点({len(min_pts_mm)})')
+-            # 高亮目标极小值点（金色=移动中，红色=已到达）
+-            if 0 <= self._current_min_index < len(min_pts_mm):
+-                cur_x = min_pts_mm[self._current_min_index]
+-                cur_y = min_y_vals[self._current_min_index]
+-                arrived = getattr(self, '_arrived_at_current', False)
+-                color = '#ff4444' if arrived else '#ffdd57'
+-                edge = '#ff8888' if arrived else '#fff'
+-                label = '目标极小值(已到达)' if arrived else '目标极小值'
+-                self.ax.scatter([cur_x], [cur_y],
+-                               c=color, s=120, marker='v', edgecolors=edge, linewidths=1,
+-                               zorder=8, label=label)
++                           zorder=7, label=f'预测极小值({len(min_pts_mm)})')
++
++        # 实时模式：自动标注当前数据的最小值点坐标
++        if not show_markers and len(mx) > 0:
++            min_idx = np.argmin(my)
++            min_x, min_y = mx[min_idx], my[min_idx]
++            self.ax.scatter([min_x], [min_y], c='#e8b44a', s=80, marker='v', zorder=6)
++            self.ax.annotate(
++                f'({min_x:.1f}, {min_y:.2f})',
++                xy=(min_x, min_y), xycoords='data',
++                xytext=(10, -15), textcoords='offset points',
++                color='#e8b44a', fontsize=9, fontweight='bold',
++                arrowprops=dict(arrowstyle='->', color='#e8b44a', lw=1.2),
++            )
+ 
+         # 通用样式
+         self.ax.set_xlabel("距离 (mm)", color='#80868e', fontsize=10)
+@@ -2232,6 +2538,12 @@ class PreviewWindow(QMainWindow):
+                            edgecolor='#2d323a', labelcolor='white')
+ 
+         self.figure.tight_layout()
++
++        # 实时模式：恢复用户手动设置的视图范围
++        if not show_markers and had_data:
++            self.ax.set_xlim(prev_xlim)
++            self.ax.set_ylim(prev_ylim)
++
+         self.canvas.draw()
+         if not show_markers:
+             self.canvas.flush_events()

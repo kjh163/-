@@ -1,5 +1,12 @@
-"""声速测量实验上位机 - 启动入口"""
+"""声速测量实验上位机 - 启动入口
 
+启动参数:
+    --correction, -c VALUE   设置修正值（写入 config/app.json）
+                             示例: python run.py --correction 0.00857
+"""
+
+import argparse
+import json
 import os
 import sys
 
@@ -31,6 +38,25 @@ os.environ['TEMP'] = _D3_TEMP
 os.environ['TMP'] = _D3_TEMP
 
 print("[run.py] 环境变量已设置", file=sys.stderr, flush=True)
+
+# ═══ 解析命令行参数 ═══
+parser = argparse.ArgumentParser(description="声速测量实验上位机")
+parser.add_argument("--correction", "-c", type=str, default=None,
+                    help="设置修正值（写入 config/app.json），例如: -c 0.00857")
+_args = parser.parse_args()
+
+if _args.correction is not None:
+    try:
+        _corr_val = float(_args.correction)
+        _config_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config")
+        os.makedirs(_config_dir, exist_ok=True)
+        _config_path = os.path.join(_config_dir, "app.json")
+        with open(_config_path, 'w', encoding='utf-8') as _f:
+            json.dump({"correction": str(_args.correction)}, _f, indent=2)
+        print(f"[run.py] 修正值已设置为: {_args.correction}", file=sys.stderr, flush=True)
+    except ValueError:
+        print(f"[run.py] 错误: 修正值必须是数字，收到: {_args.correction}", file=sys.stderr, flush=True)
+        sys.exit(1)
 
 from PyQt5.QtWidgets import QApplication
 from PyQt5.QtCore import Qt

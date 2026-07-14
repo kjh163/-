@@ -191,7 +191,8 @@ class ExperimentReportDialog(QDialog):
                  fit_result=None, freq_khz=1.5, speed=128, correction=0.008,
                  init_read_error_count=0, did_refresh=False, temp_freq_records=None,
                  min_point_readings=None, min_points_list=None,
-                 init_reading=121.70, temperature=30.0):
+                 init_reading=121.70, temperature=30.0,
+                 standards_manager=None, standard_point=None):
         super().__init__(parent)
         self.setWindowTitle("实验报告")
         self.setWindowFlags(self.windowFlags() & ~Qt.WindowContextHelpButtonHint)
@@ -215,6 +216,10 @@ class ExperimentReportDialog(QDialog):
         self.min_points_list = min_points_list or []  # 标准极小值点位置(cm)，降序
         self.init_reading = init_reading
         self.temperature = temperature
+
+        # 标准数据库（插值后的标准值）
+        self.standards_manager = standards_manager
+        self.standard_point = standard_point  # StandardPoint 或 None
 
         self._setup_ui()
 
@@ -663,6 +668,31 @@ class ExperimentReportDialog(QDialog):
         form.addRow("相对误差:", self.input_error)
 
         layout.addWidget(result_group)
+
+        # 标准数据对比（如果有标准数据库）
+        if self.standard_point is not None:
+            std_group = QGroupBox("标准数据对比 (插值自标准数据库)")
+            std_form = QFormLayout(std_group)
+            std_form.setSpacing(6)
+            std_form.setContentsMargins(12, 16, 12, 12)
+
+            sp = self.standard_point
+            std_form.addRow("标准实验声速 (m/s):",
+                          self._make_value_label(f"{sp.experimental_speed_ms:.2f}"))
+            std_form.addRow("标准理论声速 (m/s):",
+                          self._make_value_label(f"{sp.theoretical_speed_ms:.2f}"))
+            std_form.addRow("标准波长 (cm):",
+                          self._make_value_label(f"{sp.wavelength_cm:.3f}"))
+            std_form.addRow("标准半波长 (cm):",
+                          self._make_value_label(f"{sp.half_wavelength_cm:.3f}"))
+            std_form.addRow("标准极小值点 (cm):",
+                          self._make_value_label(
+                              f"x1={sp.x1_cm:.3f}, x2={sp.x2_cm:.3f}, "
+                              f"x3={sp.x3_cm:.3f}, x4={sp.x4_cm:.3f}"))
+            std_form.addRow("标准数据相对误差:",
+                          self._make_value_label(f"{sp.relative_error_percent:.2f}%"))
+
+            layout.addWidget(std_group)
 
         # 拟合结果（如果有）
         if self.fit_result:
@@ -1232,9 +1262,19 @@ class ExperimentReportDialog(QDialog):
             detail.append(f"拟合波形与标准图像不匹配 (R²={r2:.3f}): -5分")
 
         # (3) 极小值点读数偏离标准值 10mm 扣 5 分（每3次读数取平均）
-        if self.min_point_readings and self.min_points_list:
+        # 优先使用 standards.json 插值位置，否则使用拟合位置
+        _min_pts = self.min_points_list
+        if self.standard_point is not None and self.standard_point.positions_cm:
+            _min_pts = self.standard_point.positions_cm  # 用标准数据库的精确位置
+        elif self.standards_manager is not None:
+            std_pos_cm = self.standards_manager.get_positions(
+                self.temperature, self.freq_khz * 1000)
+            if std_pos_cm:
+                _min_pts = std_pos_cm
+
+        if self.min_point_readings and _min_pts:
             # 标准极小值点位置 (mm) = 极小值点距离(cm) × 10 + 初始读数
-            std_positions = [cm * 10 + self.init_reading for cm in self.min_points_list]
+            std_positions = [cm * 10 + self.init_reading for cm in _min_pts]
             # 每3个读数一组取平均（三次重复测量）
             for i in range(0, len(self.min_point_readings), 3):
                 group = self.min_point_readings[i:i+3]
@@ -1251,14 +1291,30 @@ class ExperimentReportDialog(QDialog):
                 detail.append("未记录极小值点读数: -5分")
                 score -= 5
 
-        # (4) 测量声速误差
+        # (4) 测量声速误差 — 与实验标准值对比
         if fr.get('wavelength', 0) > 0 and self.freq_khz > 0:
             measured_speed = fr['wavelength'] * self.freq_khz * 1000 / 100  # m/s
             theoretical_speed = 331.3 + 0.606 * self.temperature  # m/s
+
+            # (4a) 与实验标准值对比（优先使用 interpolated standard）
+            exp_standard = None
+            if self.standard_point is not None:
+                exp_standard = self.standard_point.experimental_speed_ms
+            elif self.standards_manager is not None:
+                exp_standard = self.standards_manager.get_experimental_speed(
+                    self.temperature, self.freq_khz * 1000)
+
+            if exp_standard is not None:
+                exp_error = abs(measured_speed - exp_standard)
+                if exp_error > 2.0:
+                    score -= 5
+                    detail.append(f"测量声速 {measured_speed:.1f} 与实验标准 {exp_standard:.1f} 误差 {exp_error:.2f}m/s (>2m/s): -5分")
+
+            # (4b) 与理论声速对比
             speed_error = abs(measured_speed - theoretical_speed)
             if speed_error > 1.0:
                 score -= 5
-                detail.append(f"测量声速 {measured_speed:.1f} 与标准 {theoretical_speed:.1f} 误差 {speed_error:.2f}m/s (>1m/s): -5分")
+                detail.append(f"测量声速 {measured_speed:.1f} 与理论值 {theoretical_speed:.1f} 误差 {speed_error:.2f}m/s (>1m/s): -5分")
 
         # (5) 温度/频率变更
         unique_combos = set(self.temp_freq_records)
@@ -1399,6 +1455,12 @@ class ExperimentReportDialog(QDialog):
         inp = QLineEdit(text)
         inp.setMinimumHeight(28)
         return inp
+
+    def _make_value_label(self, text: str = "") -> QLabel:
+        """创建值显示标签（金色粗体）"""
+        lbl = QLabel(text)
+        lbl.setStyleSheet("color: #e8b44a; font-weight: bold; font-size: 12px;")
+        return lbl
 
     def _on_principle_preset(self, index: int):
         """选择原理模板"""

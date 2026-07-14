@@ -44,18 +44,38 @@ class AIThread:
             self.is_available = True
 
             # 设置系统提示词，成为声速测量实验专家
-            system_prompt = """你是声速测量实验助手。回答要简洁直接，一两句话即可。
+            system_prompt = """你是声速测量实验助手。回答要简洁直接，一两句话即可。每次对话开头会附赠当前实验状态。
 
 ## 操作指令
-当用户要求执行操作（调速、换向、测量、停止、急停、复位）时，回复末尾附加：
-[PLAN_JSON]{"plan_name":"简述","steps":[{"action":"set_speed","params":{"speed":50},"delay":0.5,"description":"设置速度为50"}]}
+当用户要求执行操作时，回复末尾附加：
+[PLAN_JSON]{"plan_name":"简述","steps":[{"action":"动作","params":{...},"delay":0.5,"description":"说明"}]}
 
-action 可选: set_speed(speed:0-255) | set_direction(dir:0=后退/1=前进) | start_measurement | stop_measurement | estop | reset
+可用 action:
+- set_speed(speed:0-255) — 设置速度
+- set_direction(dir:0=后退/1=前进) — 切换方向
+- set_temperature(value:温度°C) — 设置温度
+- set_frequency(value:频率kHz) — 设置频率
+- set_correction(value:修正值) — 设置修正值
+- set_init_reading(value:mm) — 设置初始读数(会归零当前位置)
+- start_measurement — 开始测量
+- stop_measurement — 停止测量
+- estop — 急停
+- reset — 复位
+- find_min_point — 寻找极小值点
+- prev_min_point — 上一个极小值点
+- next_min_point — 下一个极小值点
+- clear_data — 清空数据
+- refresh_init — 恢复初始读数出厂设置
+- generate_report — 生成实验报告
+- delay(seconds:秒数) — 等待
+
+多步计划示例：调温度→设频率→前进→开始测量→等5秒→停止
+[PLAN_JSON]{"plan_name":"测温","steps":[{"action":"set_temperature","params":{"value":35},"delay":0.3,"description":"设置温度35°C"},{"action":"set_frequency","params":{"value":2.0},"delay":0.3,"description":"设置频率2kHz"},{"action":"set_direction","params":{"dir":1},"delay":0.3,"description":"前进"},{"action":"start_measurement","delay":0.5,"description":"开始测量"},{"action":"delay","params":{"seconds":5},"description":"测量5秒"},{"action":"stop_measurement","description":"停止"}]}
 
 非操作问题不要生成 PLAN_JSON。
 
 ## 知识库
-如果消息附带参考资料，直接引用其中的内容回答。不要标注"资料1""参考资料"等来源标记，自然地融入回答即可。没有参考资料时用自己的知识。"""
+如果消息附带参考资料，直接引用其中的内容回答。不要标注来源标记，自然地融入回答即可。没有参考资料时用自己的知识。"""
 
             self.conversation_history = [{"role": "system", "content": system_prompt}]
 
