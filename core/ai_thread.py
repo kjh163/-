@@ -1,6 +1,6 @@
 """
 AI 线程模块
-集成百度千帆 Qwen3-VL 模型
+集成 DeepSeek API（OpenAI 兼容接口）
 """
 
 import base64
@@ -10,9 +10,9 @@ from typing import Optional, Callable, List
 from openai import OpenAI
 from rag.manager import RAGManager
 
-# 百度千帆 Qwen3-VL 模型配置（完整保留所有参数）
-BASE_URL = "https://qianfan.baidubce.com/v2"
-MODEL_NAME = "qwen3-vl-8b-instruct"
+# DeepSeek API 配置（OpenAI 兼容接口）
+BASE_URL = "https://api.deepseek.com"
+MODEL_NAME = "deepseek-v4-flash"
 API_KEY = "REDACTED"
 
 
@@ -153,8 +153,7 @@ class AIThread:
                     temperature=0.4,
                     top_p=0.8,
                     max_tokens=1024,
-                    stream=True,
-                    extra_body={"repetition_penalty": 1, "stop": []}
+                    stream=True
                 )
 
                 full_response = ""
@@ -189,10 +188,10 @@ class AIThread:
         thread = threading.Thread(target=_request, daemon=True)
         thread.start()
 
-    def _llm_call_for_rag(self, system_prompt: str, user_prompt: str) -> str:
-        """供 RAGManager 调用的轻量 LLM 接口（用于查询重写和上下文压缩）。
+    def _llm_call_for_rag(self, system_prompt: str, user_prompt: str, max_tokens: int = 256) -> str:
+        """供 RAGManager 和评分系统调用的轻量 LLM 接口。
         
-        使用非流式调用，较小 token 限制，避免阻塞主流程。
+        使用非流式调用，默认较小 token 限制。评分场景可传入 max_tokens=1024。
         """
         if not self.is_available or not self.client:
             return ""
@@ -205,9 +204,8 @@ class AIThread:
                 ],
                 temperature=0.1,
                 top_p=0.9,
-                max_tokens=256,
-                stream=False,
-                extra_body={"repetition_penalty": 1, "stop": []}
+                max_tokens=max_tokens,
+                stream=False
             )
             return response.choices[0].message.content or ""
         except Exception as e:
@@ -268,8 +266,7 @@ delay 字段表示此步骤执行后的等待时间（秒），默认 0.5。
                     temperature=0.2,
                     top_p=0.8,
                     max_tokens=1024,
-                    stream=False,
-                    extra_body={"repetition_penalty": 1, "stop": []}
+                    stream=False
                 )
 
                 plan_text = response.choices[0].message.content or ""

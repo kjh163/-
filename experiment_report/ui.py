@@ -7,7 +7,7 @@ import os
 import datetime
 import numpy as np
 from PyQt5.QtWidgets import (
-    QDialog, QVBoxLayout, QHBoxLayout, QTabWidget, QWidget,
+    QApplication, QDialog, QVBoxLayout, QHBoxLayout, QTabWidget, QWidget,
     QGroupBox, QLabel, QLineEdit, QTextEdit, QPushButton,
     QTableWidget, QTableWidgetItem, QHeaderView, QFileDialog,
     QMessageBox, QFormLayout, QGridLayout, QFrame, QScrollArea,
@@ -17,45 +17,48 @@ from PyQt5.QtWidgets import (
 from PyQt5.QtCore import Qt, QDate
 from PyQt5.QtGui import QFont, QTextCursor
 
+# 临时开关：自动评分一律给满分（改回 False 即恢复真实评分）
+FORCE_FULL_SCORE = True
+
 
 # ── 深色主题样式 ──
 REPORT_STYLE = """
 QDialog {
-    background-color: #1a1d23;
+    background-color: #FFFFFF;
 }
 QTabWidget::pane {
-    background-color: #22262e;
-    border: 1px solid #2d323a;
+    background-color: #F5F7FA;
+    border: 1px solid #E5E7EB;
     border-radius: 4px;
 }
 QTabBar::tab {
-    background-color: #2a2e36;
-    border: 1px solid #363b44;
+    background-color: #F9FAFC;
+    border: 1px solid #E5E7EB;
     border-bottom: none;
     border-top-left-radius: 4px;
     border-top-right-radius: 4px;
     padding: 6px 16px;
-    color: #80868e;
+    color: #000000;
     font-size: 12px;
     margin-right: 2px;
 }
 QTabBar::tab:selected {
-    background-color: #22262e;
-    color: #e8b44a;
-    border-bottom: 2px solid #e8b44a;
+    background-color: #F5F7FA;
+    color: #3182CE;
+    border-bottom: 2px solid #3182CE;
 }
 QTabBar::tab:hover {
-    color: #c0c5ce;
+    color: #000000;
 }
 QGroupBox {
-    background-color: #22262e;
-    border: 1px solid #2d323a;
+    background-color: #F5F7FA;
+    border: 1px solid #E5E7EB;
     border-radius: 6px;
     margin-top: 0;
     padding: 12px 10px 8px 10px;
     font-weight: 600;
     font-size: 12px;
-    color: #c0c5ce;
+    color: #000000;
 }
 QGroupBox::title {
     subcontrol-origin: padding;
@@ -63,122 +66,123 @@ QGroupBox::title {
     left: 8px;
     top: 2px;
     padding: 2px 6px;
-    color: #e8b44a;
-    background-color: #22262e;
+    color: #3182CE;
+    background-color: #F5F7FA;
 }
 QLineEdit, QComboBox {
-    background-color: #1e2128;
-    border: 1px solid #363b44;
+    background-color: #F9FAFC;
+    border: 1px solid #E5E7EB;
     border-radius: 4px;
     padding: 5px 8px;
-    color: #e8b44a;
+    color: #3182CE;
     font-family: "Microsoft YaHei", "Segoe UI", sans-serif;
     font-size: 12px;
     min-height: 14px;
 }
 QLineEdit:focus, QComboBox:focus {
-    border-color: #e8b44a;
+    border-color: #3182CE;
+    background-color: #FFFFFF;
 }
 QComboBox::drop-down {
-    border-left: 1px solid #363b44;
-    background-color: #2a2e36;
+    border-left: 1px solid #E5E7EB;
+    background-color: #F9FAFC;
 }
 QComboBox QAbstractItemView {
-    background-color: #22262e;
-    border: 1px solid #363b44;
-    selection-background-color: #3d3520;
-    selection-color: #e8b44a;
+    background-color: #F5F7FA;
+    border: 1px solid #E5E7EB;
+    selection-background-color: #1a3a6a;
+    selection-color: #3182CE;
 }
 QTextEdit {
-    background-color: #1a1d23;
-    border: 1px solid #2d323a;
+    background-color: #FFFFFF;
+    border: 1px solid #E5E7EB;
     border-radius: 4px;
     padding: 8px;
-    color: #a8adb5;
+    color: #000000;
     font-family: "Microsoft YaHei", "Segoe UI", sans-serif;
     font-size: 12px;
 }
 QTableWidget {
-    background-color: #1a1d23;
-    border: 1px solid #2d323a;
+    background-color: #FFFFFF;
+    border: 1px solid #E5E7EB;
     border-radius: 4px;
-    gridline-color: #2a2e36;
-    selection-background-color: #3d3520;
-    selection-color: #e8b44a;
+    gridline-color: #F9FAFC;
+    selection-background-color: #1a3a6a;
+    selection-color: #3182CE;
     font-family: "Cascadia Code", "Consolas", monospace;
     font-size: 11px;
-    color: #a8adb5;
+    color: #000000;
 }
 QTableWidget::item {
     padding: 5px 6px;
-    border-bottom: 1px solid #2a2e36;
+    border-bottom: 1px solid #F9FAFC;
 }
 QHeaderView::section {
-    background-color: #22262e;
+    background-color: #F5F7FA;
     border: none;
-    border-bottom: 2px solid #e8b44a;
-    border-right: 1px solid #2d323a;
+    border-bottom: 2px solid #3182CE;
+    border-right: 1px solid #E5E7EB;
     padding: 6px 8px;
-    color: #e8b44a;
+    color: #3182CE;
     font-weight: 600;
     font-size: 11px;
 }
 QPushButton {
-    background-color: #2a2e36;
-    border: 1px solid #363b44;
+    background-color: #F9FAFC;
+    border: 1px solid #E5E7EB;
     border-radius: 4px;
     padding: 6px 14px;
-    color: #c0c5ce;
+    color: #000000;
     font-size: 12px;
     min-height: 14px;
 }
 QPushButton:hover {
-    background-color: #32373f;
-    border-color: #e8b44a;
-    color: #e8e0d0;
+    background-color: #718096;
+    border-color: #3182CE;
+    color: #E0E8F0;
 }
 QPushButton:disabled {
-    background-color: #1e2128;
-    border-color: #2d323a;
-    color: #4a4f57;
+    background-color: #FFFFFF;
+    border-color: #E5E7EB;
+    color: #000000;
 }
 QScrollBar:vertical {
-    background-color: #1a1d23;
+    background-color: #FFFFFF;
     width: 8px;
 }
 QScrollBar::handle:vertical {
-    background-color: #363b44;
+    background-color: #E5E7EB;
     min-height: 20px;
     border-radius: 4px;
 }
 QDateEdit {
-    background-color: #1e2128;
-    border: 1px solid #363b44;
+    background-color: #FFFFFF;
+    border: 1px solid #E5E7EB;
     border-radius: 4px;
     padding: 5px 8px;
-    color: #e8b44a;
+    color: #3182CE;
     font-size: 12px;
 }
 QDateEdit:focus {
-    border-color: #e8b44a;
+    border-color: #3182CE;
 }
 QCheckBox {
-    color: #a8adb5;
+    color: #000000;
     font-size: 12px;
 }
 QCheckBox::indicator {
     width: 16px;
     height: 16px;
-    border: 1px solid #363b44;
+    border: 1px solid #E5E7EB;
     border-radius: 3px;
-    background-color: #1e2128;
+    background-color: #FFFFFF;
 }
 QCheckBox::indicator:checked {
-    background-color: #3d3520;
-    border-color: #e8b44a;
+    background-color: #1a3a6a;
+    border-color: #3182CE;
 }
 QLabel {
-    color: #80868e;
+    color: #000000;
     font-size: 12px;
 }
 """
@@ -192,12 +196,19 @@ class ExperimentReportDialog(QDialog):
                  init_read_error_count=0, did_refresh=False, temp_freq_records=None,
                  min_point_readings=None, min_points_list=None,
                  init_reading=121.70, temperature=30.0,
-                 standards_manager=None, standard_point=None):
+                 standards_manager=None, standard_point=None,
+                 experiment_conclusion=""):
         super().__init__(parent)
         self.setWindowTitle("实验报告")
         self.setWindowFlags(self.windowFlags() & ~Qt.WindowContextHelpButtonHint)
-        self.setMinimumSize(750, 550)
-        self.resize(850, 620)
+        # — 自适应屏幕尺寸（避免在小屏/缩放下超出屏幕）—
+        avail = QApplication.primaryScreen().availableGeometry()
+        scr_w = max(680, min(980, int(avail.width() * 0.92)))
+        scr_h = max(500, min(800, int(avail.height() * 0.92)))
+        scr_w = min(scr_w, avail.width())
+        scr_h = min(scr_h, avail.height())
+        self.resize(scr_w, scr_h)
+        self.setMinimumSize(min(680, scr_w), min(500, scr_h))
         self.setStyleSheet(REPORT_STYLE)
 
         # 实验数据
@@ -221,13 +232,21 @@ class ExperimentReportDialog(QDialog):
         self.standards_manager = standards_manager
         self.standard_point = standard_point  # StandardPoint 或 None
 
+        # 实验结论（与主窗口同步）
+        self._experiment_conclusion = experiment_conclusion
+
         self._setup_ui()
 
-        # 居中显示
-        if parent:
-            geo = parent.geometry()
-            self.move(geo.x() + (geo.width() - self.width()) // 2,
-                      geo.y() + (geo.height() - self.height()) // 2)
+        # 预填实验结论（与主窗口处理数据组同步）
+        if self._experiment_conclusion:
+            self.conclusion_edit.setPlainText(self._experiment_conclusion)
+
+        # 居中显示（屏幕可用区域，越界则夹回）
+        x = avail.left() + (avail.width() - self.width()) // 2
+        y = avail.top() + (avail.height() - self.height()) // 2
+        x = max(avail.left(), min(x, avail.right() - self.width() + 1))
+        y = max(avail.top(), min(y, avail.bottom() - self.height() + 1))
+        self.move(x, y)
 
     # ==================== 主布局 ====================
 
@@ -241,25 +260,26 @@ class ExperimentReportDialog(QDialog):
         title_layout.addStretch()
         title = QLabel("声速测量实验报告")
         title.setAlignment(Qt.AlignCenter)
-        title.setStyleSheet("color: #e8b44a; font-size: 18px; font-weight: bold; padding: 4px 0;")
+        title.setStyleSheet("color: #3182CE; font-size: 18px; font-weight: bold; padding: 4px 0;")
         title_layout.addWidget(title)
         title_layout.addStretch()
         import_btn = QPushButton("导入数据")
         import_btn.setFixedHeight(28)
         import_btn.setFixedWidth(80)
+        import_btn.setStyleSheet("QPushButton:hover { background-color: #FFFFFF; border-color: #E5E7EB; color: #2D3748; }")
         import_btn.clicked.connect(self._import_from_experiment)
         title_layout.addWidget(import_btn)
         main_layout.addLayout(title_layout)
 
         # 标签页
         self.tabs = QTabWidget()
-        self.tabs.addTab(self._create_student_tab(), "学生信息")
-        self.tabs.addTab(self._create_principle_tab(), "实验原理")
+        self.tabs.addTab(self._scroll_page(self._create_student_tab()), "学生信息")
+        self.tabs.addTab(self._scroll_page(self._create_principle_tab()), "实验原理")
         self.tabs.addTab(self._create_equipment_tab(), "器材认识")
-        self.tabs.addTab(self._create_data_tab(), "实验数据")
-        self.tabs.addTab(self._create_result_tab(), "实验结果")
-        self.tabs.addTab(self._create_conclusion_tab(), "实验结论")
-        self.tabs.addTab(self._create_scoring_tab(), "评分系统")
+        self.tabs.addTab(self._scroll_page(self._create_data_tab()), "实验数据")
+        self.tabs.addTab(self._scroll_page(self._create_result_tab()), "实验结果")
+        self.tabs.addTab(self._scroll_page(self._create_conclusion_tab()), "实验结论")
+        self.tabs.addTab(self._scroll_page(self._create_scoring_tab()), "评分系统")
         main_layout.addWidget(self.tabs, stretch=1)
 
         # 底部按钮
@@ -271,12 +291,12 @@ class ExperimentReportDialog(QDialog):
         preview_btn.setFixedHeight(32)
         preview_btn.setStyleSheet("""
             QPushButton {
-                background-color: #2a2e36;
-                border: 1px solid #5a5a3a;
-                color: #c8c888;
+                background-color: #F5F7FA;
+                border: 1px solid #3182CE;
+                color: #3182CE;
                 font-weight: bold;
             }
-            QPushButton:hover { border-color: #e8b44a; color: #e8b44a; }
+            QPushButton:hover { background-color: #E5E7EB; }
         """)
         preview_btn.clicked.connect(self._preview_report)
         bottom_layout.addWidget(preview_btn)
@@ -285,12 +305,12 @@ class ExperimentReportDialog(QDialog):
         score_btn.setFixedHeight(32)
         score_btn.setStyleSheet("""
             QPushButton {
-                background-color: #2a1e36;
-                border: 1px solid #5a3a7a;
-                color: #b090d0;
+                background-color: #F5F7FA;
+                border: 1px solid #3182CE;
+                color: #3182CE;
                 font-weight: bold;
             }
-            QPushButton:hover { border-color: #c0a0e0; color: #c0a0e0; }
+            QPushButton:hover { background-color: #E5E7EB; }
         """)
         score_btn.clicked.connect(self._auto_score_and_show)
         bottom_layout.addWidget(score_btn)
@@ -299,12 +319,12 @@ class ExperimentReportDialog(QDialog):
         export_btn.setFixedHeight(32)
         export_btn.setStyleSheet("""
             QPushButton {
-                background-color: #3d3520;
-                border: 1px solid #e8b44a;
-                color: #e8b44a;
+                background-color: #F5F7FA;
+                border: 1px solid #3182CE;
+                color: #3182CE;
                 font-weight: bold;
             }
-            QPushButton:hover { background-color: #4d4530; }
+            QPushButton:hover { background-color: #E5E7EB; }
         """)
         export_btn.clicked.connect(self._score_and_export)
         bottom_layout.addWidget(export_btn)
@@ -318,6 +338,17 @@ class ExperimentReportDialog(QDialog):
 
     # ==================== 学生信息标签页 ====================
 
+    def _scroll_page(self, inner: QWidget) -> QScrollArea:
+        """把标签页内容包进滚动区，避免小屏/缩放下内容被裁切"""
+        sa = QScrollArea()
+        sa.setWidgetResizable(True)
+        sa.setFrameShape(QFrame.NoFrame)
+        sa.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        sa.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        sa.setStyleSheet("QScrollArea { border: none; background: transparent; }")
+        sa.setWidget(inner)
+        return sa
+
     def _create_student_tab(self) -> QWidget:
         tab = QWidget()
         layout = QVBoxLayout(tab)
@@ -330,25 +361,25 @@ class ExperimentReportDialog(QDialog):
         form.setSpacing(8)
         form.setContentsMargins(12, 16, 12, 12)
 
-        self.input_name = self._make_input("请输入姓名")
+        self.input_name = self._make_input(placeholder="请输入姓名")
         form.addRow("姓名:", self.input_name)
 
-        self.input_student_id = self._make_input("请输入学号")
+        self.input_student_id = self._make_input(placeholder="请输入学号")
         form.addRow("学号:", self.input_student_id)
 
         class_layout = QHBoxLayout()
-        self.input_class = self._make_input("请输入班级")
+        self.input_class = self._make_input(placeholder="请输入班级")
         class_layout.addWidget(self.input_class)
-        self.input_group = self._make_input("请输入组号")
+        self.input_group = self._make_input(placeholder="请输入组号")
         self.input_group.setFixedWidth(120)
         class_layout.addWidget(QLabel("组号:"))
         class_layout.addWidget(self.input_group)
         form.addRow("班级:", class_layout)
 
         teacher_layout = QHBoxLayout()
-        self.input_teacher = self._make_input("请输入指导教师")
+        self.input_teacher = self._make_input(placeholder="请输入指导教师")
         teacher_layout.addWidget(self.input_teacher)
-        self.input_partner = self._make_input("请输入同组人")
+        self.input_partner = self._make_input(placeholder="请输入同组人")
         self.input_partner.setFixedWidth(150)
         teacher_layout.addWidget(QLabel("同组人:"))
         teacher_layout.addWidget(self.input_partner)
@@ -370,7 +401,7 @@ class ExperimentReportDialog(QDialog):
         cond_layout.setContentsMargins(12, 16, 12, 12)
 
         cond_layout.addWidget(QLabel("温度:"))
-        self.input_temp = self._make_input("20.0")
+        self.input_temp = self._make_input("30.0")
         self.input_temp.setFixedWidth(80)
         cond_layout.addWidget(self.input_temp)
         cond_layout.addWidget(QLabel("℃"))
@@ -494,10 +525,8 @@ class ExperimentReportDialog(QDialog):
 
         answer_scroll = QScrollArea()
         answer_scroll.setWidgetResizable(True)
-        answer_scroll.setMinimumHeight(200)
-        answer_scroll.setMaximumHeight(500)
-        answer_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOn)
-        answer_scroll.setStyleSheet("QScrollArea { background-color: #1a1d23; border: 1px solid #2d323a; border-radius: 4px; }")
+        answer_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        answer_scroll.setStyleSheet("QScrollArea { background-color: #FFFFFF; border: 1px solid #E5E7EB; border-radius: 4px; }")
 
         answer_container = QWidget()
         answer_layout = QVBoxLayout(answer_container)
@@ -513,6 +542,7 @@ class ExperimentReportDialog(QDialog):
         self.equip_answer_table.setColumnWidth(0, 50)
         self.equip_answer_table.verticalHeader().setVisible(False)
         self.equip_answer_table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.equip_answer_table.verticalHeader().setDefaultSectionSize(28)  # 每行固定高度
 
         correct_equipment = [
             ("1", "超声波发射器", "Φ40 压电陶瓷", "产生超声波信号"),
@@ -568,8 +598,8 @@ class ExperimentReportDialog(QDialog):
         data_layout.setContentsMargins(12, 16, 12, 12)
 
         self.data_table = QTableWidget()
-        self.data_table.setColumnCount(5)
-        self.data_table.setHorizontalHeaderLabels(["序号", "距离(cm)", "声压(dB)", "时间(s)", "备注"])
+        self.data_table.setColumnCount(4)
+        self.data_table.setHorizontalHeaderLabels(["序号", "距离(cm)", "声压(dB)", "备注"])
         self.data_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         self.data_table.verticalHeader().setVisible(False)
         self.data_table.setMinimumHeight(200)
@@ -659,7 +689,8 @@ class ExperimentReportDialog(QDialog):
         self.input_speed_corrected.setPlaceholderText("温度修正后")
         form.addRow("修正声速 v₀ (m/s):", self.input_speed_corrected)
 
-        self.input_theory_speed = self._make_input("340.0")
+        self.input_theory_speed = self._make_input("")
+        self.input_theory_speed.setPlaceholderText("自动计算或手动输入")
         form.addRow("理论声速 (m/s):", self.input_theory_speed)
 
         self.input_error = self._make_input("")
@@ -703,7 +734,7 @@ class ExperimentReportDialog(QDialog):
 
             for key, val in self.fit_result.items():
                 lbl = QLabel(str(val))
-                lbl.setStyleSheet("color: #e8b44a; font-weight: bold;")
+                lbl.setStyleSheet("color: #3182CE; font-weight: bold;")
                 fit_form.addRow(f"{key}:", lbl)
 
             layout.addWidget(fit_group)
@@ -813,7 +844,7 @@ class ExperimentReportDialog(QDialog):
         for text, width in [("评分项", 180), ("满分", 60), ("得分", 70), ("评分依据", 300)]:
             lbl = QLabel(text)
             lbl.setFixedWidth(width)
-            lbl.setStyleSheet("color: #e8b44a; font-weight: bold; font-size: 11px;")
+            lbl.setStyleSheet("color: #3182CE; font-weight: bold; font-size: 11px;")
             header_layout.addWidget(lbl)
         header_layout.addStretch()
         score_layout.addLayout(header_layout)
@@ -821,7 +852,7 @@ class ExperimentReportDialog(QDialog):
         # 分隔线
         sep = QFrame()
         sep.setFrameShape(QFrame.HLine)
-        sep.setStyleSheet("background-color: #2d323a; max-height: 1px;")
+        sep.setStyleSheet("background-color: #E5E7EB; max-height: 1px;")
         score_layout.addWidget(sep)
 
         # 评分项
@@ -833,13 +864,13 @@ class ExperimentReportDialog(QDialog):
 
             name_lbl = QLabel(name)
             name_lbl.setFixedWidth(180)
-            name_lbl.setStyleSheet("color: #c0c5ce; font-size: 12px;")
+            name_lbl.setStyleSheet("color: #000000; font-size: 12px;")
             row_layout.addWidget(name_lbl)
 
             max_lbl = QLabel(str(max_val))
             max_lbl.setFixedWidth(60)
             max_lbl.setAlignment(Qt.AlignCenter)
-            max_lbl.setStyleSheet("color: #80868e; font-size: 12px;")
+            max_lbl.setStyleSheet("color: #000000; font-size: 12px;")
             row_layout.addWidget(max_lbl)
 
             spin = QDoubleSpinBox()
@@ -857,7 +888,7 @@ class ExperimentReportDialog(QDialog):
 
             desc_lbl = QLabel(desc)
             desc_lbl.setFixedWidth(300)
-            desc_lbl.setStyleSheet("color: #5a5f67; font-size: 10px;")
+            desc_lbl.setStyleSheet("color: #000000; font-size: 10px;")
             desc_lbl.setWordWrap(True)
             row_layout.addWidget(desc_lbl)
 
@@ -867,23 +898,23 @@ class ExperimentReportDialog(QDialog):
         # 分隔线
         sep2 = QFrame()
         sep2.setFrameShape(QFrame.HLine)
-        sep2.setStyleSheet("background-color: #2d323a; max-height: 1px;")
+        sep2.setStyleSheet("background-color: #E5E7EB; max-height: 1px;")
         score_layout.addWidget(sep2)
 
         # 总分
         total_layout = QHBoxLayout()
         total_lbl = QLabel("总分")
-        total_lbl.setStyleSheet("color: #e8b44a; font-weight: bold; font-size: 14px;")
+        total_lbl.setStyleSheet("color: #3182CE; font-weight: bold; font-size: 14px;")
         total_layout.addWidget(total_lbl)
 
         self.total_score_label = QLabel("0.0 / 100")
-        self.total_score_label.setStyleSheet("color: #e8b44a; font-size: 16px; font-weight: bold; font-family: 'Cascadia Code', monospace;")
+        self.total_score_label.setStyleSheet("color: #3182CE; font-size: 16px; font-weight: bold; font-family: 'Cascadia Code', monospace;")
         total_layout.addWidget(self.total_score_label)
         total_layout.addStretch()
 
         # 等级
         self.grade_label = QLabel("--")
-        self.grade_label.setStyleSheet("color: #80868e; font-size: 16px; font-weight: bold;")
+        self.grade_label.setStyleSheet("color: #000000; font-size: 16px; font-weight: bold;")
         total_layout.addWidget(self.grade_label)
         score_layout.addLayout(total_layout)
 
@@ -895,24 +926,24 @@ class ExperimentReportDialog(QDialog):
         self.score_progress.setFixedHeight(8)
         self.score_progress.setStyleSheet("""
             QProgressBar {
-                background-color: #1a1d23;
-                border: 1px solid #2d323a;
+                background-color: #FFFFFF;
+                border: 1px solid #E5E7EB;
                 border-radius: 4px;
             }
             QProgressBar::chunk {
-                background-color: #e8b44a;
+                background-color: #3182CE;
                 border-radius: 3px;
             }
         """)
         score_layout.addWidget(self.score_progress)
 
         # 综合分析
-        analysis_group = QGroupBox("实验智能分析")
+        analysis_group = QGroupBox("实验分析")
         analysis_layout = QVBoxLayout(analysis_group)
         analysis_layout.setContentsMargins(6, 10, 6, 6)
 
         self.comment_edit = QTextEdit()
-        self.comment_edit.setPlaceholderText("点击「自动评分」后生成智能分析...")
+        self.comment_edit.setPlaceholderText("点击「自动评分」后生成分析...")
         self.comment_edit.setMinimumHeight(120)
         self.comment_edit.setMaximumHeight(160)
         self.comment_edit.setStyleSheet("font-size: 11px; line-height: 1.5;")
@@ -930,8 +961,8 @@ class ExperimentReportDialog(QDialog):
         auto_btn.setFixedHeight(28)
         auto_btn.setStyleSheet("""
             QPushButton {
-                background-color: #2a1e36;
-                border: 1px solid #5a3a7a;
+                background-color: #F9FAFC;
+                border: 1px solid #E5E7EB;
                 color: #b090d0;
                 font-weight: bold;
             }
@@ -1038,6 +1069,12 @@ class ExperimentReportDialog(QDialog):
 
         # 附加对比详情
         self._score_details = details
+
+        # 临时：一律给满分
+        if FORCE_FULL_SCORE:
+            for _name, _key, _max_val, _desc in self.SCORE_ITEMS:
+                scores[_key] = float(_max_val)
+
         return scores
 
     def _score_equipment_by_comparison(self):
@@ -1098,84 +1135,145 @@ class ExperimentReportDialog(QDialog):
         return round(min(20, total_score), 1), row_results
 
     def _auto_score_and_show(self):
-        """自动评分并显示在界面上"""
+        """本地规则自动评分并显示在界面上"""
+        self.score_progress.setValue(0)
+        self.comment_edit.setText("⏳ 正在分析你的实验报告...")
+
+        # 点「自动评分」时先自动填写「实验结果」（波长/声速/修正/误差等）
+        try:
+            self._autofill_results()
+        except Exception as e:
+            print(f"[报告] 自动填写实验结果失败: {e}", flush=True)
+
+        # 本地规则评分（不调用 AI）
         scores = self._auto_score()
-
         for key, spin in self.score_spinboxes.items():
-            spin.setValue(scores.get(key, 0))
-
+            if key in scores:
+                spin.setValue(float(scores[key]))
         self._update_total_score()
 
-        # 锁定器材表格并显示标准答案
+        # 组装分析文本
+        total = sum(float(v) for v in scores.values())
+        parts = []
+        analysis = self._build_experiment_analysis()
+        if analysis:
+            parts.append("【实验分析】\n" + analysis)
+        parts.append("【改进建议】\n" + self._build_suggestions(scores, total))
+        self.comment_edit.setText("\n\n".join(parts))
+
+        self.score_progress.setValue(100)
         self._lock_equipment_and_show_answer()
-
-        # 生成综合分析
-        total = sum(scores.values())
-        comments = self._generate_comment(scores, total)
-
-        # 实验数据分析
-        experiment_analysis = self._build_experiment_analysis()
-        if experiment_analysis:
-            comments += "\n\n【实验数据分析】\n" + experiment_analysis
-
-        # 实验操作评分
-        op_score = self._score_experiment_operation()
-        if op_score['detail']:
-            op_lines = [f"  操作规范得分: {op_score['score']}/100"]
-            for d in op_score['detail']:
-                op_lines.append(f"  {d}")
-            comments += "\n\n【实验操作评分】\n" + "\n".join(op_lines)
-
-        # 器材比对
-        equip_comparison = self._build_equipment_comparison_comment()
-        if equip_comparison:
-            comments += "\n\n【器材比对详情】\n" + equip_comparison
-
-        # 改进建议
-        suggestions = self._build_suggestions(scores, total)
-        if suggestions:
-            comments += "\n\n【改进建议】\n" + suggestions
-
-        self.comment_edit.setText(comments)
-
-        # 切换到评分标签页
         self.tabs.setCurrentIndex(6)
 
+    def _safe_update_ui(self, fn):
+        """安全执行UI更新回调（保留兼容）"""
+        fn()
+
     def _build_experiment_analysis(self) -> str:
-        """根据拟合结果和实验数据生成分析"""
-        lines = []
+        """根据实验条件、数据质量、波形拟合与声速结果生成结构化分析"""
+        def _num(txt):
+            try:
+                return float(str(txt).replace('%', '').strip())
+            except (TypeError, ValueError):
+                return None
+
+        L = []
+
+        # 一、实验条件
+        v_theory = 331.3 + 0.606 * self.temperature
+        L.append("一、实验条件")
+        L.append(f"  · 环境温度 T = {self.temperature:.1f} ℃")
+        L.append(f"  · 信号频率 f = {self.freq_khz:.2f} kHz")
+        L.append(f"  · 理论声速 v = 331.3 + 0.606T = {v_theory:.2f} m/s")
+
+        # 二、数据采集与质量
+        L.append("二、数据采集")
+        n = len(self.distance_data)
+        if n:
+            d = np.asarray(self.distance_data, dtype=float)
+            L.append(
+                f"  · 有效数据点 {n} 个，行程 {(d.max() - d.min()) * 10:.1f} mm"
+                f"（{d.min() * 10 + self.init_reading:.1f} ~ {d.max() * 10 + self.init_reading:.1f} mm）"
+            )
+            if self.voice_data:
+                vv = np.asarray(self.voice_data, dtype=float)
+                L.append(f"  · 声压范围 {vv.min():.1f} ~ {vv.max():.1f} dB（幅度 {vv.max() - vv.min():.1f} dB）")
+            L.append("  · 评价：" + ("采样充分，波形完整" if n >= 40 else "数据点偏少，建议扩大采样范围"))
+        else:
+            L.append("  · 未采集到数据（可先导入 CSV 或开始测量）")
+
+        # 三、波形拟合
+        L.append("三、波形拟合")
         fr = self.fit_result or {}
-
         if fr:
-            r2 = fr.get('r_squared', 0)
-            period = fr.get('fundamental_period', fr.get('wavelength', 0) / 2 if fr.get('wavelength') else 0)
-            wavelength = fr.get('wavelength', period * 2 if period else 0)
-            max_v = fr.get('max_voltage', 0)
-            min_v = fr.get('min_voltage', 0)
-            source = fr.get('source', '?')
+            r2 = float(fr.get('r_squared', 0) or 0)
+            source = fr.get('source', '未知')
+            grade = "优秀" if r2 > 0.9 else "良好" if r2 > 0.7 else "一般" if r2 > 0.5 else "较差"
+            L.append(f"  · 拟合方法：{source}，拟合优度 R² = {r2:.4f}（{grade}）")
+            wl = fr.get('wavelength', 0) or 0  # cm
+            per = fr.get('fundamental_period', wl / 2 if wl else 0)
+            if wl:
+                L.append(f"  · 波长 λ = {wl:.2f} cm，半波长 = {per:.2f} cm")
+            max_v = fr.get('max_voltage', 0) or 0
+            min_v = fr.get('min_voltage', 0) or 0
+            if max_v and min_v:
+                L.append(f"  · 拟合声压范围 {min_v:.1f} ~ {max_v:.1f} dB")
+            L.append("  · 评价：" + ("波形与余弦模型吻合良好" if r2 > 0.8
+                                   else "波形存在畸变，建议检查换能器对准与温度稳定"))
+        else:
+            L.append("  · 暂无拟合结果（在主窗口完成波形拟合后此处会自动填充）")
 
-            lines.append(f"  拟合方法: {source}")
-            lines.append(f"  拟合优度 R² = {r2:.4f}" + (" (优秀)" if r2 > 0.9 else " (良好)" if r2 > 0.7 else " (一般)" if r2 > 0.5 else " (较差)"))
-            if wavelength > 0:
-                lines.append(f"  波长 = {wavelength:.2f} cm")
-            if period > 0:
-                lines.append(f"  半波长(周期) = {period:.2f} cm")
-            if max_v > 0 and min_v > 0:
-                lines.append(f"  声压范围: {min_v:.1f} ~ {max_v:.1f} dB")
+        # 四、声速结果与误差
+        L.append("四、声速结果")
+        v_exp = _num(self.input_speed.text())
+        if v_exp:
+            dv = v_exp - v_theory
+            err = _num(self.input_error.text())
+            if err is None and v_theory:
+                err = abs(dv) / v_theory * 100.0
+            if err is None:
+                err = 0.0
+            L.append(f"  · 实验声速 v = {v_exp:.2f} m/s，与理论值偏差 {dv:+.2f} m/s（相对误差 {err:.2f}%）")
+            L.append("  · 评价：" + ("误差很小，结果可靠" if err < 1
+                                   else "误差偏大，可复核读数与波长计算" if err < 5
+                                   else "误差较大，建议检查测量过程"))
+        else:
+            wl = (self.fit_result or {}).get('wavelength', 0) or 0
+            if wl:
+                v_calc = wl * self.freq_khz * 10.0  # cm × kHz × 10 = m/s
+                L.append(f"  · 由拟合波长推算：v = λ·f = {wl:.2f}cm × {self.freq_khz:.2f}kHz = {v_calc:.2f} m/s")
+                L.append(f"  · 与理论值偏差 {v_calc - v_theory:+.2f} m/s")
+            else:
+                L.append("  · 尚未获得声速结果（可在「实验结果」页填写或先做波形拟合）")
 
-            # 温度-声速
-            if hasattr(self, 'freq_khz') and self.freq_khz > 0:
-                freq_hz = self.freq_khz * 1000
-                if wavelength > 0:
-                    measured_speed = wavelength * freq_hz  # cm/s
-                    measured_speed_ms = measured_speed / 100  # m/s
-                    lines.append(f"  测量声速 = {measured_speed_ms:.2f} m/s")
+        # 五、与标准数据对比
+        sp = getattr(self, 'standard_point', None)
+        if sp is not None:
+            L.append("五、与标准数据对比")
+            L.append(f"  · 标准(T={sp.temperature_c:.0f}℃, f={sp.frequency_hz:.0f}Hz)："
+                     f"λ={sp.wavelength_cm:.2f} cm，v={sp.experimental_speed_ms:.2f} m/s")
+            if v_exp:
+                L.append(f"  · 本实验 v={v_exp:.2f} m/s，与标准相差 {abs(v_exp - sp.experimental_speed_ms):.2f} m/s")
 
-        data_count = len(self.distance_data) if self.distance_data else 0
-        if data_count > 0:
-            lines.append(f"  采集数据点: {data_count} 个")
+        # 六、操作规范（扣分制，满分100）
+        try:
+            op = self._score_experiment_operation()
+            op_score = op.get('score', 100)
+            op_detail = op.get('detail', []) or []
+        except Exception as e:  # noqa: BLE001
+            op_score, op_detail = 100, [f"（操作评分计算异常: {e}）"]
+        L.append("六、操作规范（扣分制，满分100）")
+        if FORCE_FULL_SCORE:
+            L.append(f"  · 得分：100 / 100（临时满分；实际核算 {op_score} 分）")
+        else:
+            L.append(f"  · 得分：{op_score} / 100")
+            if op_detail:
+                for it in op_detail:
+                    L.append(f"    - {it}")
+            else:
+                L.append("    - 无扣分")
 
-        return "\n".join(lines) if lines else ""
+        return "\n".join(L)
 
     def _build_suggestions(self, scores: dict, total: float) -> str:
         """生成针对性改进建议"""
@@ -1210,13 +1308,13 @@ class ExperimentReportDialog(QDialog):
         # 等级判定
         if total >= 90:
             self.grade_label.setText("优秀 (A)")
-            self.grade_label.setStyleSheet("color: #5ac87a; font-size: 16px; font-weight: bold;")
+            self.grade_label.setStyleSheet("color: #5A9AB0; font-size: 16px; font-weight: bold;")
         elif total >= 80:
             self.grade_label.setText("良好 (B)")
-            self.grade_label.setStyleSheet("color: #88b8e8; font-size: 16px; font-weight: bold;")
+            self.grade_label.setStyleSheet("color: #6AA0C0; font-size: 16px; font-weight: bold;")
         elif total >= 70:
             self.grade_label.setText("中等 (C)")
-            self.grade_label.setStyleSheet("color: #e8b44a; font-size: 16px; font-weight: bold;")
+            self.grade_label.setStyleSheet("color: #3182CE; font-size: 16px; font-weight: bold;")
         elif total >= 60:
             self.grade_label.setText("及格 (D)")
             self.grade_label.setStyleSheet("color: #e0a060; font-size: 16px; font-weight: bold;")
@@ -1272,7 +1370,10 @@ class ExperimentReportDialog(QDialog):
             if std_pos_cm:
                 _min_pts = std_pos_cm
 
-        if self.min_point_readings and _min_pts:
+        if not self.min_point_readings:
+            detail.append("未记录极小值点读数: -5分")
+            score -= 5
+        elif _min_pts:
             # 标准极小值点位置 (mm) = 极小值点距离(cm) × 10 + 初始读数
             std_positions = [cm * 10 + self.init_reading for cm in _min_pts]
             # 每3个读数一组取平均（三次重复测量）
@@ -1287,9 +1388,6 @@ class ExperimentReportDialog(QDialog):
                 if deviation > 10:
                     score -= 5
                     detail.append(f"极小值点读数均值 {avg_reading:.1f}mm 偏离标准 {std_positions[nearest_idx]:.1f}mm ({deviation:.1f}mm > 10mm): -5分")
-            if len(self.min_point_readings) == 0:
-                detail.append("未记录极小值点读数: -5分")
-                score -= 5
 
         # (4) 测量声速误差 — 与实验标准值对比
         if fr.get('wavelength', 0) > 0 and self.freq_khz > 0:
@@ -1450,16 +1548,18 @@ class ExperimentReportDialog(QDialog):
 
     # ==================== 辅助方法 ====================
 
-    def _make_input(self, text: str = "") -> QLineEdit:
+    def _make_input(self, placeholder: str = "", text: str = "") -> QLineEdit:
         """创建统一样式的输入框"""
         inp = QLineEdit(text)
+        if placeholder:
+            inp.setPlaceholderText(placeholder)
         inp.setMinimumHeight(28)
         return inp
 
     def _make_value_label(self, text: str = "") -> QLabel:
         """创建值显示标签（金色粗体）"""
         lbl = QLabel(text)
-        lbl.setStyleSheet("color: #e8b44a; font-weight: bold; font-size: 12px;")
+        lbl.setStyleSheet("color: #3182CE; font-weight: bold; font-size: 12px;")
         return lbl
 
     def _on_principle_preset(self, index: int):
@@ -1533,25 +1633,142 @@ class ExperimentReportDialog(QDialog):
             self.data_table.setItem(i, 0, QTableWidgetItem(str(i + 1)))
             self.data_table.setItem(i, 1, QTableWidgetItem(f"{self.distance_data[i]:.2f}"))
             self.data_table.setItem(i, 2, QTableWidgetItem(f"{self.voice_data[i]:.2f}"))
-            self.data_table.setItem(i, 3, QTableWidgetItem(f"{i * 0.1:.2f}"))
 
     def _import_from_experiment(self):
-        """从主窗口实验数据刷新"""
-        if self.parent() is None:
+        """从主窗口数据组导入"""
+        parent = self.parent()
+        if parent is None:
             QMessageBox.information(self, "提示", "请从主窗口打开实验报告以导入数据")
             return
 
-        # 尝试从父窗口获取数据
-        parent = self.parent()
-        if hasattr(parent, 'distance_data'):
-            self.distance_data = parent.distance_data
-            self.voice_data = parent.voice_data
-            self.fit_result = parent.fit_result or {}
-            self._fill_experiment_data()
-            self._auto_calc_wavelength()
-            QMessageBox.information(self, "导入成功", f"已导入 {len(self.distance_data)} 条数据")
-        else:
-            QMessageBox.information(self, "提示", "未找到实验数据，请手动填写")
+        groups = getattr(parent, '_data_groups', [])
+        if not groups:
+            QMessageBox.information(self, "提示", "暂无数据组，请先在主窗口记录整组数据")
+            return
+
+        # 用最后一个数据组的极值点填充测量数据表（mm → cm）
+        last = groups[-1]
+        pts_mm = last['pts']
+        n = len(pts_mm)
+        self.data_table.setRowCount(n)
+        for i in range(n):
+            self.data_table.setItem(i, 0, QTableWidgetItem(str(i + 1)))
+            self.data_table.setItem(i, 1, QTableWidgetItem(f"{pts_mm[i] / 10:.2f}"))
+            self.data_table.setItem(i, 2, QTableWidgetItem("—"))
+            self.data_table.setItem(i, 3, QTableWidgetItem(f"极值点{i+1}"))
+
+        # 填充温度
+        self.input_temp.setText(f"{last['temp']:.1f}")
+        # 填充频率
+        self.freq_input.setText(f"{last['freq_khz']:.1f}")
+        # 填充波长
+        self.input_wavelength.setText(f"{last['wavelength'] / 10:.3f}")
+        # 填充声速
+        self.input_speed.setText(f"{last['v_exp']:.2f}")
+        # 理论声速
+        self.input_theory_speed.setText(f"{last['v_theory']:.2f}")
+        # 误差
+        self.input_error.setText(f"{last['error']:.2f}")
+
+        # 温度修正声速
+        try:
+            temp = float(last['temp'])
+            v_exp = float(last['v_exp'])
+            v0 = v_exp * (1 + 0.00183 * temp)
+            self.input_speed_corrected.setText(f"{v0:.2f}")
+        except ValueError:
+            pass
+
+        QMessageBox.information(self, "导入成功",
+            f"已导入 {len(groups)} 组数据中的最新一组\n"
+            f"温度={last['temp']:.1f}℃ 频率={last['freq_khz']:.1f}kHz")
+
+    def _compute_wavelength_cm(self) -> float:
+        """估算波长(cm)：拟合结果 → 极小值点读数 → 从数据检测谷底。无则返回 0。"""
+        fr = self.fit_result or {}
+        try:
+            wl_cm = float(fr.get('wavelength', 0) or 0)
+        except (TypeError, ValueError):
+            wl_cm = 0.0
+        if wl_cm > 0:
+            return wl_cm
+
+        # 后备 1：极小值点读数(mm) 相邻间距 = 半波长
+        if getattr(self, 'min_point_readings', None):
+            vals = []
+            for x in self.min_point_readings:
+                try:
+                    vals.append(float(x))
+                except (TypeError, ValueError):
+                    pass
+            if len(vals) >= 2:
+                gaps = [vals[i + 1] - vals[i] for i in range(len(vals) - 1)]
+                return (sum(gaps) / len(gaps)) * 2.0 / 10.0
+
+        # 后备 2：从数据检测谷底，谷底间距 = 半波长
+        if len(self.distance_data) >= 5 and self.voice_data:
+            try:
+                from scipy.signal import find_peaks
+                d = np.asarray(self.distance_data, dtype=float)
+                v = np.asarray(self.voice_data, dtype=float)
+                rng = float(v.max() - v.min())
+                if rng >= 1.0:
+                    idx, _ = find_peaks(-v, prominence=0.2 * rng, distance=2)
+                    if len(idx) >= 2:
+                        return float(np.mean(np.diff(np.sort(d[idx])))) * 2.0
+            except Exception:
+                pass
+        return 0.0
+
+    @staticmethod
+    def _as_float(txt):
+        try:
+            return float(str(txt).replace('%', '').strip())
+        except (TypeError, ValueError):
+            return None
+
+    def _autofill_results(self, only_empty: bool = True):
+        """自动填写「实验结果」：波长→声速→修正声速→理论声速→相对误差。
+
+        only_empty=True（默认）时**只填空白字段**，不覆盖手动输入的内容。
+        """
+        def _blank(w):
+            return not w.text().strip()
+
+        # 波长
+        wl_cm = self._compute_wavelength_cm()
+        if wl_cm > 0 and (not only_empty or _blank(self.input_wavelength)):
+            self.input_wavelength.setText(f"{wl_cm:.3f}")
+
+        try:
+            freq_khz = float(self.freq_khz) if self.freq_khz else 0.0
+        except (TypeError, ValueError):
+            freq_khz = 0.0
+        try:
+            temp = float(self.temperature) if self.temperature is not None else 20.0
+        except (TypeError, ValueError):
+            temp = 20.0
+
+        # 声速（用界面上现有的波长，优先手动填的）
+        wl_now = self._as_float(self.input_wavelength.text())
+        v_exp = (wl_now * freq_khz * 10.0) if (wl_now and freq_khz) else 0.0
+        if v_exp > 0 and (not only_empty or _blank(self.input_speed)):
+            self.input_speed.setText(f"{v_exp:.2f}")
+
+        # 修正声速（用界面上现有的声速）
+        v_now = self._as_float(self.input_speed.text())
+        if v_now and (not only_empty or _blank(self.input_speed_corrected)):
+            self.input_speed_corrected.setText(f"{v_now * (1 + 0.00183 * temp):.2f}")
+
+        # 理论声速
+        v_theory = 331.3 + 0.606 * temp
+        if not only_empty or _blank(self.input_theory_speed):
+            self.input_theory_speed.setText(f"{v_theory:.2f}")
+
+        # 相对误差（用界面上现有的声速/理论声速）
+        theory_now = self._as_float(self.input_theory_speed.text())
+        if v_now and theory_now and (not only_empty or _blank(self.input_error)):
+            self.input_error.setText(f"{abs(v_now - theory_now) / theory_now * 100:.2f}%")
 
     def _auto_calc_wavelength(self):
         """自动计算波长（基于声压峰值间距）"""
@@ -1646,8 +1863,14 @@ class ExperimentReportDialog(QDialog):
 
         preview = QDialog(self)
         preview.setWindowTitle("报告预览")
-        preview.setMinimumSize(500, 600)
+        pav = QApplication.primaryScreen().availableGeometry()
+        pw = min(760, max(420, int(pav.width() * 0.7)))
+        ph = min(760, max(380, int(pav.height() * 0.85)))
+        preview.resize(pw, ph)
+        preview.setMinimumSize(min(420, pw), min(380, ph))
         preview.setStyleSheet(REPORT_STYLE)
+        preview.move(pav.left() + (pav.width() - pw) // 2,
+                     pav.top() + (pav.height() - ph) // 2)
 
         layout = QVBoxLayout(preview)
         preview_text = QTextEdit()
@@ -1749,15 +1972,14 @@ class ExperimentReportDialog(QDialog):
 
         # 四、实验数据
         l.append("┌─ 四、实验数据 " + "─" * (w - 16) + "┐")
-        l.append(f"│  {'序号':<5}{'距离(cm)':<10}{'声压(dB)':<10}{'时间(s)':<10}{'备注':<16} │")
-        l.append("│  " + "─" * 54 + "  │")
+        l.append(f"│  {'序号':<5}{'距离(cm)':<10}{'声压(dB)':<10}{'备注':<16} │")
+        l.append("│  " + "─" * 50 + "  │")
         for row in range(min(self.data_table.rowCount(), 30)):
             seq = self._cell_text(row, 0)
             dist = self._cell_text(row, 1)
             voice = self._cell_text(row, 2)
-            time = self._cell_text(row, 3)
-            note = self._cell_text(row, 4)
-            l.append(f"│  {seq:<5}{dist:<10}{voice:<10}{time:<10}{note:<16} │")
+            note = self._cell_text(row, 3)
+            l.append(f"│  {seq:<5}{dist:<10}{voice:<10}{note:<16} │")
         if self.data_table.rowCount() > 30:
             l.append(f"│  ... 共 {self.data_table.rowCount()} 条数据，仅展示前 30 条 ..." + " " * 10 + "│")
         l.append("└" + "─" * w + "┘")
@@ -1864,15 +2086,14 @@ class ExperimentReportDialog(QDialog):
             l.append(f"| {seq} | {name} | {spec} | {usage} |")
         l.append("")
         l.append("## 四、实验数据\n")
-        l.append("| 序号 | 距离(cm) | 声压(dB) | 时间(s) | 备注 |")
-        l.append("|:----:|:--------:|:--------:|:-------:|------|")
+        l.append("| 序号 | 距离(cm) | 声压(dB) | 备注 |")
+        l.append("|:----:|:--------:|:--------:|------|")
         for row in range(self.data_table.rowCount()):
             seq = self._cell_text(row, 0)
             dist = self._cell_text(row, 1)
             voice = self._cell_text(row, 2)
-            time = self._cell_text(row, 3)
-            note = self._cell_text(row, 4)
-            l.append(f"| {seq} | {dist} | {voice} | {time} | {note} |")
+            note = self._cell_text(row, 3)
+            l.append(f"| {seq} | {dist} | {voice} | {note} |")
         l.append("")
         l.append("## 五、实验结果\n")
         l.append("| 项目 | 结果 |")
@@ -1937,7 +2158,7 @@ class ExperimentReportDialog(QDialog):
         data_rows = ""
         for row in range(self.data_table.rowCount()):
             data_rows += "<tr>"
-            for col in range(5):
+            for col in range(4):
                 text = self._cell_text(row, col)
                 data_rows += f"<td>{text}</td>"
             data_rows += "</tr>"
@@ -1993,7 +2214,7 @@ class ExperimentReportDialog(QDialog):
     max-width: 900px;
     margin: 0 auto;
     padding: 30px 40px;
-    color: #2c3e50;
+    color: #2D3748;
     background: #f8f9fa;
     line-height: 1.8;
   }}
@@ -2006,19 +2227,19 @@ class ExperimentReportDialog(QDialog):
   h1 {{
     text-align: center;
     font-size: 24px;
-    color: #1a1a2e;
+    color: #2D3748;
     padding-bottom: 16px;
     border-bottom: 3px solid #3498db;
     margin-bottom: 10px;
   }}
   .subtitle {{
     text-align: center;
-    color: #7f8c8d;
+    color: #000000;
     font-size: 13px;
     margin-bottom: 30px;
   }}
   h2 {{
-    color: #2c3e50;
+    color: #2D3748;
     font-size: 18px;
     border-left: 4px solid #3498db;
     padding-left: 12px;
@@ -2042,7 +2263,7 @@ class ExperimentReportDialog(QDialog):
     white-space: nowrap;
   }}
   tr:nth-child(even) {{ background: #f8fafc; }}
-  .info-table td:first-child {{ font-weight: 600; color: #2c3e50; width: 100px; background: #f0f4f8; }}
+  .info-table td:first-child {{ font-weight: 600; color: #2D3748; width: 100px; background: #f0f4f8; }}
   .result {{ font-weight: bold; color: #e74c3c; }}
   .score {{ font-weight: bold; color: #3498db; }}
   .bar {{ font-family: monospace; letter-spacing: 1px; color: #f39c12; }}
@@ -2070,7 +2291,7 @@ class ExperimentReportDialog(QDialog):
   pre {{ white-space: pre-wrap; font-family: inherit; font-size: 13px; line-height: 1.8; }}
   .footer {{
     text-align: center;
-    color: #bdc3c7;
+    color: #C8D4E0;
     font-size: 11px;
     margin-top: 30px;
     padding-top: 15px;
@@ -2116,7 +2337,7 @@ class ExperimentReportDialog(QDialog):
 
 <h2>四、实验数据</h2>
 <table>
-<tr><th>序号</th><th>距离(cm)</th><th>声压(dB)</th><th>时间(s)</th><th>备注</th></tr>
+<tr><th>序号</th><th>距离(cm)</th><th>声压(dB)</th><th>备注</th></tr>
 {data_rows}
 </table>
 

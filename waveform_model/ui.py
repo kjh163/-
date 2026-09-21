@@ -64,7 +64,7 @@ class WaveformModelUI(QWidget):
 
         self.predict_btn = QPushButton("预测波形")
         self.predict_btn.setFixedHeight(26)
-        self.predict_btn.setStyleSheet(self._btn_style("#e8b44a"))
+        self.predict_btn.setStyleSheet(self._btn_style("#3A5A7A"))
         self.predict_btn.clicked.connect(self._predict)
         inp.addWidget(self.predict_btn)
 
@@ -73,7 +73,7 @@ class WaveformModelUI(QWidget):
 
         # 结果标签
         self.result_label = QLabel("")
-        self.result_label.setStyleSheet("color: #8bc88b; font-size: 11px; padding: 4px;")
+        self.result_label.setStyleSheet("color: #00b42a; font-size: 11px; padding: 4px;")
         layout.addWidget(self.result_label)
 
         layout.addStretch()
@@ -81,16 +81,16 @@ class WaveformModelUI(QWidget):
     def _input_style(self):
         return """
             QLineEdit {
-                background-color: #1a1d23; border: 1px solid #2d323a;
-                border-radius: 3px; color: #c0c5ce; font-size: 12px; padding: 2px 6px;
+                background-color: #121418; border: 1px solid #2A303A;
+                border-radius: 3px; color: #8A95A5; font-size: 12px; padding: 2px 6px;
             }
-            QLineEdit:focus { border-color: #e8b44a; }
+            QLineEdit:focus { border-color: #3A5A7A; }
         """
 
     def _btn_style(self, color):
         return f"""
             QPushButton {{
-                background-color: #2a2e36; border: 1px solid #363b44;
+                background-color: #2a303c; border: 1px solid #2A303A;
                 border-radius: 3px; color: {color}; font-size: 12px;
                 font-weight: bold; padding: 2px 14px;
             }}
@@ -103,7 +103,7 @@ class WaveformModelUI(QWidget):
             temp = float(self.temp_input.text())
         except ValueError:
             self.result_label.setText("请输入有效数字")
-            self.result_label.setStyleSheet("color: #ff6b6b; font-size: 11px;")
+            self.result_label.setStyleSheet("color: #f53f3f; font-size: 11px;")
             return
 
         try:
@@ -113,10 +113,10 @@ class WaveformModelUI(QWidget):
                 f"周期={r['period']:.2f}cm  波峰={r['peak']:.1f}dB  波谷={r['valley']:.1f}dB  "
                 f"点数={len(r['x'])}"
             )
-            self.result_label.setStyleSheet("color: #8bc88b; font-size: 11px; padding: 4px;")
+            self.result_label.setStyleSheet("color: #00b42a; font-size: 11px; padding: 4px;")
         except Exception as e:
             self.result_label.setText(f"预测失败: {e}")
-            self.result_label.setStyleSheet("color: #ff6b6b; font-size: 11px;")
+            self.result_label.setStyleSheet("color: #f53f3f; font-size: 11px;")
 
     def get_result(self):
         """返回最近一次预测结果"""

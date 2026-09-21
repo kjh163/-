@@ -27,16 +27,16 @@ class CollapsibleSection(QWidget):
         self._header = QPushButton(f"  ▶ {title}")
         self._header.setStyleSheet("""
             QPushButton {
-                background-color: #252830;
-                border: 1px solid #3d3520;
+                background-color: #222831;
+                border: 1px solid #222831;
                 border-radius: 4px;
-                color: #e8b44a;
+                color: #3A5A7A;
                 font-size: 12px;
                 font-weight: bold;
                 text-align: left;
                 padding: 6px 10px;
             }
-            QPushButton:hover { background-color: #2d3038; }
+            QPushButton:hover { background-color: #2E3540; }
         """)
         self._header.clicked.connect(self._toggle)
         self._layout.addWidget(self._header)
@@ -93,7 +93,7 @@ class RAGManagerUI(QWidget):
         # ── 状态提示条 ──
         self.status_label = QLabel("")
         self.status_label.setFixedHeight(18)
-        self.status_label.setStyleSheet("color: #5a5f67; font-size: 10px;")
+        self.status_label.setStyleSheet("color: #A0AAB8; font-size: 10px;")
         content.addWidget(self.status_label)
 
         # ── 进度条 ──
@@ -109,14 +109,14 @@ class RAGManagerUI(QWidget):
         self.doc_list.setMaximumHeight(30)
         self.doc_list.setStyleSheet("""
             QListWidget {
-                background-color: #1a1d23;
-                border: 1px solid #2d323a;
+                background-color: #121418;
+                border: 1px solid #2A303A;
                 border-radius: 3px;
-                color: #c0c5ce;
+                color: #A0AAB8;
                 font-size: 10px;
             }
             QListWidget::item { padding: 2px 4px; }
-            QListWidget::item:selected { background-color: #3d3520; color: #e8b44a; }
+            QListWidget::item:selected { background-color: #222831; color: #3A5A7A; }
         """)
         content.addWidget(self.doc_list)
         content.addSpacing(18)
@@ -130,16 +130,16 @@ class RAGManagerUI(QWidget):
         self.load_all_btn.setCursor(Qt.PointingHandCursor)
         self.load_all_btn.setStyleSheet("""
             QPushButton {
-                background-color: #1a3a2a;
-                border: 1px solid #2a6a3a;
+                background-color: #222831;
+                border: 1px solid #5A9AB0;
                 border-radius: 3px;
-                color: #5ac87a;
+                color: #5A9AB0;
                 font-size: 11px;
                 font-weight: bold;
                 padding: 2px 8px;
             }
-            QPushButton:hover { background-color: #2a4a3a; }
-            QPushButton:disabled { background-color: #1e2128; border-color: #2d323a; color: #4a4f57; }
+            QPushButton:hover { background-color: #2E3540; }
+            QPushButton:disabled { background-color: #121418; border-color: #2A303A; color: #2A303A; }
         """)
         self.load_all_btn.clicked.connect(self._load_all_from_dataset)
         btn_row.addWidget(self.load_all_btn)
@@ -149,15 +149,15 @@ class RAGManagerUI(QWidget):
         self.add_btn.setFixedSize(65, 24)
         self.add_btn.setStyleSheet("""
             QPushButton {
-                background-color: #2a2e36;
-                border: 1px solid #363b44;
+                background-color: #222831;
+                border: 1px solid #2A303A;
                 border-radius: 3px;
-                color: #a8adb5;
+                color: #A0AAB8;
                 font-size: 11px;
                 font-weight: bold;
                 padding: 2px 8px;
             }
-            QPushButton:hover { border-color: #5ac87a; color: #5ac87a; }
+            QPushButton:hover { border-color: #5A9AB0; color: #5A9AB0; }
         """)
         self.add_btn.clicked.connect(self._add_document)
         btn_row.addWidget(self.add_btn)
@@ -167,15 +167,15 @@ class RAGManagerUI(QWidget):
         self.delete_btn.setFixedSize(65, 24)
         self.delete_btn.setStyleSheet("""
             QPushButton {
-                background-color: #2a2e36;
-                border: 1px solid #363b44;
+                background-color: #222831;
+                border: 1px solid #2A303A;
                 border-radius: 3px;
-                color: #a8adb5;
+                color: #A0AAB8;
                 font-size: 11px;
                 font-weight: bold;
                 padding: 2px 8px;
             }
-            QPushButton:hover { border-color: #ff6b6b; color: #ff6b6b; }
+            QPushButton:hover { border-color: #8A4A4A; color: #8A4A4A; }
         """)
         self.delete_btn.clicked.connect(self._delete_document)
         btn_row.addWidget(self.delete_btn)
