@@ -272,15 +272,6 @@ class ExperimentReportDialog(QDialog):
         import_btn.setStyleSheet("QPushButton:hover { background-color: #FFFFFF; border-color: #E5E7EB; color: #2D3748; }")
         import_btn.clicked.connect(self._import_from_experiment)
         title_layout.addWidget(import_btn)
-
-        demo_btn = QPushButton("一键填满")
-        demo_btn.setFixedHeight(28)
-        demo_btn.setFixedWidth(80)
-        demo_btn.setToolTip("演示用：自动填满各标签页内容并完成评分")
-        demo_btn.setStyleSheet("QPushButton:hover { background-color: #FFFFFF; border-color: #E5E7EB; color: #2D3748; }")
-        demo_btn.clicked.connect(self._demo_fill)
-        title_layout.addWidget(demo_btn)
-
         main_layout.addLayout(title_layout)
 
         # 标签页
@@ -1782,7 +1773,7 @@ class ExperimentReportDialog(QDialog):
         if v_now and theory_now and (not only_empty or _blank(self.input_error)):
             self.input_error.setText(f"{abs(v_now - theory_now) / theory_now * 100:.2f}%")
 
-    # ==================== 演示用：一键填满 ====================
+    # ==================== 演示用：打开自动填满 ====================
 
     DEMO_EQUIPMENT = [
         ("超声波发射器", "Φ40 压电陶瓷", "产生并发射超声波信号"),
