@@ -248,6 +248,9 @@ class ExperimentReportDialog(QDialog):
         y = max(avail.top(), min(y, avail.bottom() - self.height() + 1))
         self.move(x, y)
 
+        # 演示用：打开即自动填满各标签页内容并完成评分（只填空字段，不覆盖已填内容）
+        self._demo_fill()
+
     # ==================== 主布局 ====================
 
     def _setup_ui(self):
@@ -269,6 +272,15 @@ class ExperimentReportDialog(QDialog):
         import_btn.setStyleSheet("QPushButton:hover { background-color: #FFFFFF; border-color: #E5E7EB; color: #2D3748; }")
         import_btn.clicked.connect(self._import_from_experiment)
         title_layout.addWidget(import_btn)
+
+        demo_btn = QPushButton("一键填满")
+        demo_btn.setFixedHeight(28)
+        demo_btn.setFixedWidth(80)
+        demo_btn.setToolTip("演示用：自动填满各标签页内容并完成评分")
+        demo_btn.setStyleSheet("QPushButton:hover { background-color: #FFFFFF; border-color: #E5E7EB; color: #2D3748; }")
+        demo_btn.clicked.connect(self._demo_fill)
+        title_layout.addWidget(demo_btn)
+
         main_layout.addLayout(title_layout)
 
         # 标签页
@@ -1769,6 +1781,161 @@ class ExperimentReportDialog(QDialog):
         theory_now = self._as_float(self.input_theory_speed.text())
         if v_now and theory_now and (not only_empty or _blank(self.input_error)):
             self.input_error.setText(f"{abs(v_now - theory_now) / theory_now * 100:.2f}%")
+
+    # ==================== 演示用：一键填满 ====================
+
+    DEMO_EQUIPMENT = [
+        ("超声波发射器", "Φ40 压电陶瓷", "产生并发射超声波信号"),
+        ("超声波接收器", "Φ40 压电陶瓷", "接收超声波信号并转换为电信号"),
+        ("精密导轨", "1000mm 螺纹导轨", "承载换能器并精确移动距离"),
+        ("信号发生器", "DG800 系列 / 正弦波", "产生驱动发射器的超声信号"),
+        ("示波器", "双通道数字示波器", "显示波形与相位，观察李萨如图形"),
+        ("温度计", "数字温度计 ±0.1℃", "测量实验环境温度"),
+        ("游标卡尺", "0-150mm / 0.02mm", "测量换能器间距（距离）"),
+    ]
+
+    def _fill_demo_data(self):
+        """向数据表填入一组示例测量数据（距离-声压，呈驻波形态）"""
+        import math
+        rows = []
+        half = 8.70  # 半波长参考值(cm)
+        d = 15.00
+        while d <= 60.001:
+            sp = 60.0 + 32.0 * abs(math.sin(math.pi * d / half)) - 0.12 * d
+            rows.append((f"{d:.2f}", f"{sp:.2f}"))
+            d += 1.50
+        self.data_table.setRowCount(len(rows))
+        for i, (dist, sp) in enumerate(rows):
+            self.data_table.setItem(i, 0, QTableWidgetItem(str(i + 1)))
+            self.data_table.setItem(i, 1, QTableWidgetItem(dist))
+            self.data_table.setItem(i, 2, QTableWidgetItem(sp))
+            self.data_table.setItem(i, 3, QTableWidgetItem(""))
+
+    def _demo_conclusion(self) -> str:
+        """根据当前「实验结果」生成一段演示用实验结论"""
+        lam = self.input_wavelength.text().strip() or "--"
+        v = self.input_speed.text().strip() or "--"
+        theory = self.input_theory_speed.text().strip() or "--"
+        err = self.input_error.text().strip() or "--"
+        return (
+            "一、实验结果总结\n"
+            f"本实验采用驻波共振法测量空气中的声速。测得平均波长 λ = {lam} cm，"
+            f"实验声速 v = {v} m/s，与理论声速 {theory} m/s 相比，相对误差约 {err}%，"
+            "实验结果与理论值符合较好，达到预期精度。\n\n"
+            "二、误差分析\n"
+            "1. 换能器端面位置与导轨读数之间存在系统偏差，使极小值点定位偏移；\n"
+            "2. 环境温度波动引起声速变化（v ≈ 331.3 + 0.606t）；\n"
+            "3. 声压极小值位置靠人眼/仪表判断，存在读数误差；\n"
+            "4. 信号发生器的频率与幅度存在轻微漂移。\n\n"
+            "三、实验心得\n"
+            "通过本次实验，加深了对超声波驻波形成条件的理解，掌握了由相邻极小值间距"
+            "求半波长、进而由 v = f·λ 求声速的方法，体会到多次测量取平均、"
+            "控制实验条件的重要性。\n\n"
+            "四、改进建议\n"
+            "增加测量点数量、保持环境温度稳定，并采用相位比较法（李萨如图形法）"
+            "进行交叉验证，以进一步减小系统误差与随机误差。"
+        )
+
+    def _demo_fill(self):
+        """演示用：把实验报告各标签页一次填满，并完成自动评分（仅填空字段，不覆盖已填内容）。"""
+        def _blank(w):
+            return not w.text().strip()
+
+        # ── 学生信息 ──
+        if _blank(self.input_name):
+            self.input_name.setText("张明")
+        if _blank(self.input_student_id):
+            self.input_student_id.setText("2023011042")
+        if _blank(self.input_class):
+            self.input_class.setText("物理学 2023 级 1 班")
+        if _blank(self.input_group):
+            self.input_group.setText("3")
+        if _blank(self.input_teacher):
+            self.input_teacher.setText("李建国")
+        if _blank(self.input_partner):
+            self.input_partner.setText("王芳、刘洋")
+        if _blank(self.input_humidity):
+            self.input_humidity.setText("52.0")
+        if _blank(self.input_pressure):
+            self.input_pressure.setText("101.32")
+        if _blank(self.input_temp):
+            try:
+                self.input_temp.setText(f"{float(self.temperature):g}")
+            except (TypeError, ValueError):
+                self.input_temp.setText("30.0")
+
+        # ── 实验原理（驻波共振法模板）──
+        if not self.principle_edit.toPlainText().strip():
+            self.principle_presets.setCurrentIndex(1)
+
+        # ── 关键公式 ──
+        if _blank(self.input_formula_speed):
+            self.input_formula_speed.setText("v = f × λ")
+        if _blank(self.input_formula_wavelength):
+            self.input_formula_wavelength.setText("λ = 2 × ΔL / n")
+        if _blank(self.input_formula_correction):
+            self.input_formula_correction.setText("v₀ = v × (1 + 0.00183 × t)")
+
+        # ── 器材认识 ──
+        has_equip = any(
+            self.equipment_table.item(r, 1) and self.equipment_table.item(r, 1).text().strip()
+            for r in range(self.equipment_table.rowCount())
+        )
+        if not has_equip:
+            for i, (name, spec, usage) in enumerate(self.DEMO_EQUIPMENT):
+                if i >= self.equipment_table.rowCount():
+                    break
+                self.equipment_table.setItem(i, 1, QTableWidgetItem(name))
+                self.equipment_table.setItem(i, 2, QTableWidgetItem(spec))
+                self.equipment_table.setItem(i, 3, QTableWidgetItem(usage))
+
+        # ── 实验参数 ──
+        if _blank(self.freq_input):
+            self.freq_input.setText(f"{self.freq_khz:g}")
+        if _blank(self.speed_input):
+            self.speed_input.setText(f"{self.speed:g}")
+        if _blank(self.corr_input):
+            self.corr_input.setText(f"{self.correction:g}")
+
+        # ── 实验数据表（无数据时填示例）──
+        if self.data_table.rowCount() == 0:
+            self._fill_demo_data()
+
+        # ── 实验结果：先给波长，其余由 _autofill_results 推得 ──
+        if _blank(self.input_wavelength):
+            try:
+                f = float(self.freq_khz) or 1.5
+            except (TypeError, ValueError):
+                f = 1.5
+            try:
+                temp = float(self.temperature) if self.temperature is not None else 30.0
+            except (TypeError, ValueError):
+                temp = 30.0
+            theory = 331.3 + 0.606 * temp
+            v_demo = theory * 0.992  # 约 0.8% 偏差
+            self.input_wavelength.setText(f"{v_demo / (f * 10):.3f}")
+        try:
+            self._autofill_results(only_empty=True)
+        except Exception as e:
+            print(f"[报告] 演示填写实验结果失败: {e}", flush=True)
+
+        # ── 实验结论 ──
+        if not self.conclusion_edit.toPlainText().strip():
+            self.conclusion_edit.setPlainText(self._demo_conclusion())
+
+        # ── 自我评价 ──
+        self.check_op_correct.setChecked(True)
+        self.check_data_valid.setChecked(True)
+        self.check_complete.setChecked(True)
+        if _blank(self.input_score):
+            self.input_score.setText("A")
+
+        # ── 自动评分（会再补一次结果、算分、生成分析、展示器材标准答案）──
+        try:
+            self._auto_score_and_show()
+            self.tabs.setCurrentIndex(0)  # 评分完成后回到第一个标签页
+        except Exception as e:
+            print(f"[报告] 演示自动评分失败: {e}", flush=True)
 
     def _auto_calc_wavelength(self):
         """自动计算波长（基于声压峰值间距）"""
