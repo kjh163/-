@@ -1,18 +1,19 @@
-# Python
+# ── Python ──────────────────────────────────────────────
 __pycache__/
-*.pyc
-*.pyo
+*.py[cod]
 *.egg-info/
-dist/
 build/
+dist/
 
-# IDE
+# ── 工具与缓存 ──────────────────────────────────────────
+.pytest_cache/
+.codegraph/
+.reasonix/
+.understand-anything/
 .vscode/
 .idea/
-.codegraph/
-.understand-anything/
 
-# User data / config (contains personal settings)
+# ── 用户数据 / 本机设置（不入库） ────────────────────────
 config/app.json
 config/auto_login.json
 config/users.json
@@ -23,18 +24,19 @@ config/halfwave_cnn.pt
 config/halfwave_dataset.json
 config/conditional_cnn_meta.json
 
-# RAG data (large binary files)
-data/rag_index.faiss
-data/rag_index.pkl
+# ── RAG 索引与运行生成物（二进制、每次重建都变） ────────
+data/rag_index*
+data/rag_bm25.pkl
 data/huggingface_cache/
+data/*.xlsx
+data/*.png
 
-# Model cache
-models/
-
-# Test / temp
-*.pytest_cache/
-test_*.py
-t.py
-
-# Experiment outputs
+# ── 实验输出 ────────────────────────────────────────────
 collect/*.png
+
+# ── 打包 ────────────────────────────────────────────────
+*.exe
+
+# ── 本地杂项 ────────────────────────────────────────────
+t.py
+models/

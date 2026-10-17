@@ -9,13 +9,14 @@ import matplotlib.pyplot as plt
 plt.rcParams['font.sans-serif'] = ['SimHei', 'Microsoft YaHei']
 plt.rcParams['axes.unicode_minus'] = False
 
-sys.path.insert(0, r'D:\3')
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
 import importlib.util
-spec = importlib.util.spec_from_file_location('ft', r'D:\3\core\fitting_thread.py')
+spec = importlib.util.spec_from_file_location('ft', os.path.join(ROOT, 'core', 'fitting_thread.py'))
 ft = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ft)
 
-COLLECT = r'D:\3\collect'
+COLLECT = os.path.join(ROOT, 'collect')
 SPLIT = 0.7
 
 # 三个代表性数据文件
@@ -110,7 +111,7 @@ for row in range(3):
 plt.suptitle('频率插值效果：1.5~2.5kHz 全频段拟合验证\n★ = 真实频率   颜色: 绿>0.9  黄绿>0.8  黄>0.7  红<0.7',
              color='#e8b44a', fontsize=11, y=0.99)
 plt.tight_layout(rect=[0, 0, 1, 0.96])
-plt.savefig(r'D:\3\collect\interpolation_test.png', dpi=150, bbox_inches='tight',
+plt.savefig(os.path.join(ROOT, 'collect', 'interpolation_test.png'), dpi=150, bbox_inches='tight',
             facecolor='#1a1d23', edgecolor='none')
 plt.close()
 print("图表已保存到 collect/interpolation_test.png")

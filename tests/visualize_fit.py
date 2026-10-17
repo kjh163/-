@@ -13,14 +13,15 @@ import matplotlib.patheffects as pe
 plt.rcParams['font.sans-serif'] = ['SimHei', 'Microsoft YaHei']
 plt.rcParams['axes.unicode_minus'] = False
 
-sys.path.insert(0, r'D:\3')
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
 import importlib.util
-spec = importlib.util.spec_from_file_location("ft", r"D:\3\core\fitting_thread.py")
+spec = importlib.util.spec_from_file_location("ft", os.path.join(ROOT, "core", "fitting_thread.py"))
 ft = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ft)
 FittingThread = ft.FittingThread
 
-COLLECT = r'D:\3\collect'
+COLLECT = os.path.join(ROOT, 'collect')
 SPLIT_RATIO = 0.7
 
 # 各频率选一个代表文件
@@ -178,7 +179,7 @@ for i, line in enumerate(summary_lines):
 
 plt.suptitle("声压-距离曲线拟合验证", color='#e8b44a', fontsize=14, fontweight='bold', y=0.98)
 plt.tight_layout(rect=[0, 0, 1, 0.95])
-plt.savefig(r'D:\3\collect\fit_validation.png', dpi=150, bbox_inches='tight',
+plt.savefig(os.path.join(ROOT, 'collect', 'fit_validation.png'), dpi=150, bbox_inches='tight',
             facecolor='#1a1d23', edgecolor='none')
 plt.close()
 print("图表已保存到 collect/fit_validation.png")

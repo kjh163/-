@@ -4,11 +4,12 @@
 例: 2-60s-30t-2khz-20v.csv → speed=60, temp=30, freq=2000, amp=20
 """
 import os, re, sys
-sys.path.insert(0, r'D:\3')
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
 import numpy as np
 from waveform_model.data_pipeline import fold_halfwaves
 
-collect_dir = r'D:\3\collect'
+collect_dir = os.path.join(ROOT, 'collect')
 pattern = re.compile(
     r'(\d+)-(\d+)s?-(\d+)t?-(\d+\.?\d*)khz-(\d+)v\.csv', re.IGNORECASE)
 
@@ -108,6 +109,6 @@ for s in dataset:
         'speed_cms': s['speed_cms'],
     })
 
-with open(r'D:\3\config\halfwave_dataset.json', 'w') as f:
+with open(os.path.join(ROOT, 'config', 'halfwave_dataset.json'), 'w') as f:
     json.dump(save_data, f)
 print(f"\n数据集已保存: config/halfwave_dataset.json ({len(save_data)} 样本)")

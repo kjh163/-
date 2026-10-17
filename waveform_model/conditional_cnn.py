@@ -3,7 +3,8 @@
 物理约束：单调递增 + cumsum 输出 + 波谷高导数 + 波峰低导数
 """
 import json, os, sys, time
-sys.path.insert(0, r'D:\3')
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
 import numpy as np
 import torch, torch.nn as nn, torch.optim as optim
 from torch.utils.data import DataLoader, TensorDataset
@@ -11,7 +12,7 @@ import matplotlib; matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 
 # ========== 加载 ==========
-with open(r'D:\3\config\halfwave_dataset.json', 'r') as f:
+with open(os.path.join(ROOT, 'config', 'halfwave_dataset.json'), 'r') as f:
     raw_data = json.load(f)
 
 N_grid = 200
@@ -119,9 +120,9 @@ for ep in range(3000):
         print(f"  {ep+1:4d} | MSE={tl:.6f} | best={best:.6f} | {time.time()-t0:.0f}s")
 
 print(f"完成 | best={best:.6f} | {time.time()-t0:.0f}s")
-torch.save(model.state_dict(), r'D:\3\config\conditional_cnn.pt')
+torch.save(model.state_dict(), os.path.join(ROOT, 'config', 'conditional_cnn.pt'))
 json.dump({'X_mean': X_mean.tolist(), 'X_std': X_std.tolist(), 'n_grid': N_grid},
-          open(r'D:\3\config\conditional_cnn_meta.json', 'w'))
+          open(os.path.join(ROOT, 'config', 'conditional_cnn_meta.json'), 'w'))
 print("Saved: conditional_cnn.pt + meta")
 
 # ========== 可视化 ==========
@@ -140,7 +141,7 @@ for ax, (T, fk) in zip(axes.flat, tests):
     ax.set_xlabel('Phase'); ax.set_ylabel('Norm SPL')
     ax.set_title(f'T={T}C f={fk}kHz'); ax.legend(fontsize=7); ax.grid(True,alpha=0.3)
 plt.suptitle('Conditional CNN: Half-Wave by (T,f)', fontsize=14, fontweight='bold')
-plt.tight_layout(); plt.savefig(r'D:\3\collect\conditional_cnn_result.png', dpi=150, bbox_inches='tight')
+plt.tight_layout(); plt.savefig(os.path.join(ROOT, 'collect', 'conditional_cnn_result.png'), dpi=150, bbox_inches='tight')
 plt.close()
 
 with torch.no_grad(): ap = model(X_t).cpu().numpy()

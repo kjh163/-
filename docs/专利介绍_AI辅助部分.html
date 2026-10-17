@@ -1,0 +1,355 @@
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  body { font-family: '微软雅黑', sans-serif; font-size: 11pt; line-height: 1.8; color: #333; max-width: 780px; margin: 0 auto; padding: 20px; }
+  h1 { font-size: 16pt; text-align: center; border-bottom: 2px solid #1a3a6a; padding-bottom: 8px; color: #1a3a6a; }
+  h2 { font-size: 13pt; color: #1a3a6a; border-bottom: 1px solid #ccc; padding-bottom: 4px; margin-top: 24px; }
+  h3 { font-size: 11.5pt; color: #2d5a8e; margin-top: 16px; }
+  table { border-collapse: collapse; width: 100%; margin: 8px 0; }
+  th { background: #1a3a6a; color: #fff; padding: 6px 8px; font-size: 10pt; text-align: left; }
+  td { border: 1px solid #ddd; padding: 5px 8px; font-size: 10pt; }
+  tr:nth-child(even) td { background: #f7f9fc; }
+  code { background: #f0f0f0; padding: 1px 4px; font-size: 9.5pt; }
+  pre { background: #f5f5f5; padding: 10px; font-size: 9pt; border-left: 3px solid #1a3a6a; overflow-x: auto; }
+  .meta { text-align: center; color: #888; font-size: 9pt; margin-bottom: 20px; }
+  .note { background: #fffbe6; border-left: 3px solid #f0ad4e; padding: 8px 12px; font-size: 10pt; margin: 8px 0; }
+</style>
+</head>
+<body>
+
+<h1>声速测量实验上位机 — AI辅助部分<br>专利技术交底书</h1>
+<p class="meta">应用领域：物理实验教学、智能实验辅助、AI+教育</p>
+
+<!-- ==================== 一 ==================== -->
+<h2>一、发明要解决的技术问题</h2>
+
+<h3>1.1 核心命题：如何在桌面端实现领域知识增强的AI实验助手</h3>
+
+<p>要在物理实验教学场景中部署AI助手，面临以下<b>技术矛盾</b>：</p>
+
+<table>
+<tr><th>矛盾</th><th>需求侧</th><th>约束侧</th></tr>
+<tr><td><b>矛盾A：知识准确性 vs 通用LLM幻觉</b></td><td>AI回答必须基于正确的声速测量理论知识</td><td>通用LLM训练数据中缺乏特定实验装置、特定教材的精确知识，容易产生"幻觉"编造</td></tr>
+<tr><td><b>矛盾B：语义理解 vs 关键词匹配</b></td><td>学生口语化提问（"这个公式怎么算"）需要匹配到规范知识</td><td>传统关键词检索（BM25）和单一向量检索均存在语义鸿沟</td></tr>
+<tr><td><b>矛盾C：桌面部署 vs 模型体积</b></td><td>嵌入模型需在无GPU的Windows桌面上快速启动</td><td>BGE-small-zh-v1.5模型加载需12秒（transformers导入），推理50-80ms/条</td></tr>
+<tr><td><b>矛盾D：数据隐私 vs 在线服务</b></td><td>学生实验数据不宜全部上传云端</td><td>嵌入模型默认依赖HuggingFace Hub在线验证</td></tr>
+<tr><td><b>矛盾E：评分深度 vs 规则僵化</b></td><td>评分需理解学生填写内容的实际质量</td><td>规则评分仅能做字数统计和关键词匹配，无法判断语义对错</td></tr>
+</table>
+
+<h3>1.2 技术问题一：如何构建本地可运行的领域知识检索系统（RAG轻量化）</h3>
+
+<p><b>问题分解：</b></p>
+<table>
+<tr><th>子问题</th><th>传统做法的缺陷</th><th>本发明的技术手段</th></tr>
+<tr>
+  <td><b>S1-1 模型加载缓慢</b></td>
+  <td><code>from transformers import AutoTokenizer</code>触发整个transformers库导入（含数百个模型配置类），Windows下耗时约12秒</td>
+  <td>① 用Rust实现的<code>tokenizers</code>库直接读取<code>tokenizer.json</code>，绕过transformers导入链，耗时降至0.3秒<br>② 用<code>onnxruntime.InferenceSession</code>加载预导出的<code>model.onnx</code>替代PyTorch加载，耗时从12秒降至1秒</td>
+</tr>
+<tr>
+  <td><b>S1-2 推理速度不足</b></td>
+  <td>PyTorch在CPU上做BERT类模型推理，单条文本编码50-80ms，173条知识库片段批量编码需8-14秒</td>
+  <td>ONNX Runtime CPU推理，利用图优化和内存复用，单条降至15-30ms，批量降至3-5秒（快2-3倍）</td>
+</tr>
+<tr>
+  <td><b>S1-3 在线依赖</b></td>
+  <td>huggingface_hub启动时默认联网验证token、检查模型更新；无网络环境报错；Windows文件锁机制导致偶发崩溃</td>
+  <td>设置9项环境变量强制离线：<code>HF_HUB_OFFLINE=1</code>, <code>TRANSFORMERS_OFFLINE=1</code>, <code>HF_HUB_DISABLE_FILE_LOCKING=1</code>等，完全阻断在线连接</td>
+</tr>
+<tr>
+  <td><b>S1-4 线程死锁</b></td>
+  <td>PyTorch和FAISS的C扩展在Windows多线程中调用会导致GIL+OpenMP线程池冲突→死锁/闪退</td>
+  <td>架构分离：RAG检索（含PyTorch+FAISS）固定在主线程执行，LLM API调用（纯网络IO）在后台线程执行，通过Python字符串传递上下文解耦</td>
+</tr>
+<tr>
+  <td><b>S1-5 内存占用</b></td>
+  <td>PyTorch运行时+transformers库占用约500MB内存</td>
+  <td>ONNX Runtime（约30MB）+ tokenizers（约5MB），总计约200MB</td>
+</tr>
+</table>
+
+<p><b>技术手段总览：</b></p>
+<table>
+<tr><th>环节</th><th>传统方案</th><th>本发明方案</th><th>提升</th></tr>
+<tr><td>分词器加载</td><td><code>AutoTokenizer.from_pretrained()</code></td><td><code>Tokenizer.from_file("tokenizer.json")</code></td><td>12s→0.3s（40x）</td></tr>
+<tr><td>模型加载</td><td><code>AutoModel.from_pretrained()</code></td><td><code>InferenceSession("model.onnx")</code></td><td>12s→1s（12x）</td></tr>
+<tr><td>单条推理</td><td>PyTorch CPU forward</td><td>ONNX Runtime session.run()</td><td>50-80ms→15-30ms（2-3x）</td></tr>
+<tr><td>离线能力</td><td>依赖联网</td><td>9项环境变量强制离线 + 本地模型缓存</td><td>完全离线</td></tr>
+<tr><td>线程模型</td><td>任意线程调用C扩展</td><td>主线程计算 + 后台线程网络</td><td>零死锁</td></tr>
+</table>
+
+<h3>1.3 技术问题二：如何实现高精度的领域知识混合检索</h3>
+
+<p><b>问题分解：</b></p>
+<table>
+<tr><th>子问题</th><th>技术手段</th><th>解决原理</th></tr>
+<tr>
+  <td><b>S2-1 口语→规范</b></td>
+  <td>LLM查询重写</td>
+  <td>LLM接收"你是搜索查询优化助手。提取核心概念，去除口语词"提示词，将"这个公式怎么算的啊"改写为"声速公式 计算方法"后再检索</td>
+</tr>
+<tr>
+  <td><b>S2-2 语义匹配</b></td>
+  <td>FAISS稠密检索</td>
+  <td>BGE-small-zh-v1.5将查询和知识片段映射到同一512维语义空间，内积相似度反映语义相关性</td>
+</tr>
+<tr>
+  <td><b>S2-3 关键词匹配</b></td>
+  <td>BM25稀疏检索 + jieba分词</td>
+  <td>利用IDF加权和TF归一化，精确匹配领域术语（如"驻波法""逐差法"等专有名词）</td>
+</tr>
+<tr>
+  <td><b>S2-4 结果融合</b></td>
+  <td>RRF (Reciprocal Rank Fusion)</td>
+  <td>RRF(doc)=0.7×Σ1/(60+rank_dense)+0.3×Σ1/(60+rank_sparse)，融合稠密和稀疏两路排名，互补语义和关键词的盲区</td>
+</tr>
+<tr>
+  <td><b>S2-5 上下文控制</b></td>
+  <td>LLM上下文压缩</td>
+  <td>检索到的长文本片段由LLM提取最相关的1-2句摘要，总上下文控制在1500字符内，避免超出LLM窗口限制</td>
+</tr>
+</table>
+
+<h3>1.4 技术问题三：如何让AI理解实验数据并据此评分</h3>
+
+<table>
+<tr><th>子问题</th><th>传统做法</th><th>本发明技术手段</th></tr>
+<tr>
+  <td><b>S3-1 AI看不到实验数据</b></td>
+  <td>通用AI ChatBot完全不感知实验状态</td>
+  <td><b>_get_data_context()</b>：自动提取原始数据统计量（范围/均值/标准差）+ scipy波谷检测（数量/间距）+ 均匀采样代表性点位，作为AI分析的输入上下文</td>
+</tr>
+<tr>
+  <td><b>S3-2 评分不理解语义</b></td>
+  <td>规则评分：strlen>500→20分，含"误差"关键词→+1分</td>
+  <td><b>LLM语义评分</b>：构建评分prompt（评分标准+后台数据+标准数据库参考+学生报告全文）→LLM综合理解→JSON输出五维分数+详细评语</td>
+</tr>
+<tr>
+  <td><b>S3-3 无法发现数据造假</b></td>
+  <td>学生填什么老师看什么</td>
+  <td><b>三份信息交叉验证</b>：学生报告 + 后台原始数据(_build_raw_data_summary) + 2D标准数据库插值参考。AI同时看到三份信息，能识别前后不一致</td>
+</tr>
+<tr>
+  <td><b>S3-4 AI缺乏量化判断基准</b></td>
+  <td>AI不知道当前温频下"正确声速"是多少</td>
+  <td><b>SciPy LinearNDInterpolator</b>：12组标准数据→双线性2D插值→任意温频组合的标准参考值注入评分prompt</td>
+</tr>
+</table>
+
+<!-- ==================== 二 ==================== -->
+<h2>二、AI方面的创新与优势</h2>
+
+<p>本发明在物理实验教学领域实现了<b>四项首创</b>：</p>
+<table>
+<tr><th>创新点</th><th>说明</th><th>优势</th></tr>
+<tr><td><b>首创1：领域RAG知识库</b></td><td>首次将RAG引入物理实验教学</td><td>AI回答有据可依，不是"幻觉"</td></tr>
+<tr><td><b>首创2：AI看懂实验数据</b></td><td>AI直接分析后台采集的原始数据</td><td>发现学生可能忽略的实验问题</td></tr>
+<tr><td><b>首创3：AI批改实验报告</b></td><td>LLM理解语义后打分+写评语</td><td>秒级、客观、个性化</td></tr>
+<tr><td><b>首创4：AI控制实验设备</b></td><td>自然语言→JSON操作计划→执行</td><td>降低实验操作门槛</td></tr>
+</table>
+
+<h3>核心优势：AI同时拥有三份信息</h3>
+<p>传统评分只看学生填的表；本发明AI评分时同时拥有：</p>
+<ol>
+  <li><b>学生填写的报告</b> — 判断理解程度</li>
+  <li><b>后台采集的原始数据</b> — 验证学生是否如实填写（防造假）</li>
+  <li><b>标准数据库参考值</b> — 提供精确对比基准</li>
+</ol>
+<p class="note"><b>举例：</b>AI发现"学生填的波长是12cm，但后台数据显示波谷间距5.4cm（实际半波长应为5.4cm）"，判定数据异常并追问原因。传统规则评分无法做到这一点。</p>
+
+<!-- ==================== 三 ==================== -->
+<h2>三、现有技术及其不足</h2>
+
+<h3>现有方案A：传统超声声速测量仪</h3>
+<p>40kHz固定频率超声波，人工移动接收器，肉眼观察示波器判读波腹/波节，手工记录数据。<br>
+<b>缺陷：</b>单频、仅室温、人工误差大、无AI辅助、无法回溯。</p>
+
+<h3>现有方案B：通用AI教育工具</h3>
+<p>学生向通用ChatBot提问，AI用训练数据中的知识回答。<br>
+<b>缺陷：</b>不懂当前实验状态、看不到实验数据、可能产生"幻觉"编造答案、无法评分。</p>
+
+<h3>现有方案C：规则评分软件</h3>
+<p>基于固定规则打分：字数≥500→20分，含关键词→加分。<br>
+<b>缺陷：</b>不理解内容质量（写500字废话也能满分），无法发现数据造假。</p>
+
+<h3>六维对比</h3>
+<table>
+<tr><th>对比维度</th><th>方案A(传统仪器)</th><th>方案B(通用AI)</th><th>方案C(规则评分)</th><th style="background:#e8f0fe;color:#1a3a6a">本发明</th></tr>
+<tr><td>问答指导</td><td>❌</td><td>⚠️ 可能不准确</td><td>❌</td><td style="background:#e8f0fe">✅ 领域RAG保证准确</td></tr>
+<tr><td>看实验数据</td><td>❌</td><td>❌</td><td>❌</td><td style="background:#e8f0fe">✅ 原始数据统计+采样</td></tr>
+<tr><td>评分</td><td>❌</td><td>❌</td><td>⚠️ 仅规则</td><td style="background:#e8f0fe">✅ AI语义理解</td></tr>
+<tr><td>防数据造假</td><td>❌</td><td>❌</td><td>❌</td><td style="background:#e8f0fe">✅ 后台数据对账</td></tr>
+<tr><td>设备控制</td><td>❌</td><td>❌</td><td>❌</td><td style="background:#e8f0fe">✅ 自然语言→执行</td></tr>
+<tr><td>离线知识库</td><td>—</td><td>❌ 必须联网</td><td>—</td><td style="background:#e8f0fe">✅ 嵌入模型完全离线</td></tr>
+</table>
+
+<!-- ==================== 四 ==================== -->
+<h2>四、系统总体架构</h2>
+
+<table>
+<tr><th>层级</th><th>技术</th></tr>
+<tr><td>桌面应用</td><td>PyQt5 + Matplotlib 实时图表</td></tr>
+<tr><td>LLM</td><td>DeepSeek API (deepseek-v4-flash, OpenAI兼容接口)</td></tr>
+<tr><td>嵌入模型</td><td>BAAI/bge-small-zh-v1.5 (512维, 中文优化)</td></tr>
+<tr><td>推理加速</td><td>ONNX Runtime (加载~1s, 推理快2-3x)</td></tr>
+<tr><td>分词器</td><td>tokenizers (Rust实现, 避免import transformers的12秒开销)</td></tr>
+<tr><td>稠密检索</td><td>FAISS IndexFlatIP (内积相似度)</td></tr>
+<tr><td>稀疏检索</td><td>BM25 + jieba 中文分词</td></tr>
+<tr><td>融合算法</td><td>RRF (Reciprocal Rank Fusion, 7:3权重)</td></tr>
+<tr><td>标准数据库</td><td>SciPy LinearNDInterpolator (2D双线性插值)</td></tr>
+<tr><td>硬件通信</td><td>RS-232串口 9字节帧协议, 100ms实时采样</td></tr>
+</table>
+
+<!-- ==================== 五 ==================== -->
+<h2>五、核心技术方案与实现步骤</h2>
+
+<!-- 5.1 -->
+<h3>5.1 RAG知识库：数据如何变成可检索的知识</h3>
+
+<p><b>数据来源：</b></p>
+<ul>
+  <li>JSONL问答对（173条），格式：<code>{"prompt":"声速公式是什么？","response":"v=331.3+0.606×T"}</code></li>
+  <li>中文PDF教材</li>
+</ul>
+
+<p><b>实现步骤：</b></p>
+<table>
+<tr><th>步骤</th><th>操作</th><th>说明</th></tr>
+<tr><td>1.文档分段</td><td>PDF用PyPDF2逐页提取 → 按中文标点断句 → 每500字输出一个片段（相邻重叠80字防止截断语义）</td><td>JSONL每行一个QA对直接作为独立片段</td></tr>
+<tr><td>2.向量化</td><td>BGE-small-zh-v1.5模型 → 512维向量 → Mean Pooling → L2归一化</td><td>文档侧直接编码；查询侧加BGE专用前缀</td></tr>
+<tr><td>3.双路索引</td><td>稠密：FAISS IndexFlatIP（内积=余弦相似度）；稀疏：jieba分词→BM25评分（IDF×TF归一化）</td><td>两路互补：稠密管语义，稀疏管关键词</td></tr>
+<tr><td>4.持久化</td><td>rag_index.faiss + rag_index.pkl + rag_bm25.pkl + 嵌入缓存</td><td>增量添加，自动去重，维度检测自动重建</td></tr>
+</table>
+
+<p><b>检索流程（用户提问→获取知识）：</b></p>
+<ol>
+  <li><b>LLM查询重写</b>："这个公式怎么算的？" → "声速公式 计算方法"（去除口语词，提取核心概念）</li>
+  <li><b>双路并行检索</b>：稠密FAISS(top10) + 稀疏BM25(top10)</li>
+  <li><b>RRF融合</b>：0.7×稠密排名分 + 0.3×稀疏排名分 → 取top5</li>
+  <li><b>阈值过滤</b>：最高分<0.35 → 知识库无相关内容</li>
+  <li><b>LLM上下文压缩</b>：对每个片段提取最相关1-2句，控制在1500字符内</li>
+</ol>
+
+<!-- 5.2 -->
+<h3>5.2 嵌入模型轻量化：解决Windows加载慢</h3>
+
+<p><b>遇到的问题：</b></p>
+<table>
+<tr><th>问题</th><th>表现</th><th>根因</th></tr>
+<tr><td>导入慢</td><td><code>import transformers</code> 需12秒</td><td>解析数百个模型配置类</td></tr>
+<tr><td>推理慢</td><td>每条文本编码50-80ms</td><td>PyTorch CPU推理开销大</td></tr>
+<tr><td>在线依赖</td><td>无网络时报错</td><td>huggingface_hub默认联网验证</td></tr>
+</table>
+
+<p><b>解决方案：</b></p>
+<table>
+<tr><th>手段</th><th>做法</th><th>效果</th></tr>
+<tr><td>ONNX Runtime</td><td>离线导出model.onnx → InferenceSession加载</td><td>12秒→1秒，推理快2-3倍</td></tr>
+<tr><td>tokenizers (Rust)</td><td>Tokenizer.from_file替代AutoTokenizer</td><td>不触发transformers导入链，0.3秒</td></tr>
+<tr><td>环境变量</td><td>HF_HUB_OFFLINE=1等9项强制离线</td><td>完全禁用在线连接，消除Windows文件锁冲突</td></tr>
+<tr><td>线程限制</td><td>OMP/MKL_NUM_THREADS=1</td><td>避免资源竞争</td></tr>
+</table>
+
+<!-- 5.3 -->
+<h3>5.3 AI实验智能分析：AI如何看懂实验数据</h3>
+
+<p><b>实现步骤（点击"实验智能分析"按钮后）：</b></p>
+
+<table>
+<tr><th>步骤</th><th>操作</th><th>输出示例</th></tr>
+<tr><td>1.提取设备状态</td><td>距离/温频/方向/速度/数据点数/串口状态/拟合结果</td><td>"温度:35°C | 频率:2kHz | 数据点:287 | R²:0.94"</td></tr>
+<tr><td>2.提取数据摘要</td><td>统计量(范围/均值/标准差) + 波谷检测(数量+间距) + 均匀采样15个代表性点位</td><td>"声压52.3~83.5dB, 8个波谷, 间距5.42cm<br>pt[0]:5.20cm/52.3dB, pt[19]:8.13cm/78.5dB..."</td></tr>
+<tr><td>3.RAG检索</td><td>搜索与"实验分析、误差诊断"相关的领域知识</td><td>补充误差来源、常见问题等背景</td></tr>
+<tr><td>4.LLM分析</td><td>状态+数据+RAG → 构建prompt → LLM</td><td>—</td></tr>
+<tr><td>5.流式输出</td><td>AI逐字显示诊断报告</td><td>"数据质量良好，波谷间距5.42cm对应半波长10.84cm，在当前35°C/2kHz下理论值约8.7cm，偏差24%，建议检查频率设置..."</td></tr>
+</table>
+
+<div class="note"><b>与传统模板分析的对比：</b>传统是if-else规则链（R²>0.9→"优秀"），本发明是AI综合理解全部数据后动态生成定量+定性诊断和个性化建议。</div>
+
+<!-- 5.4 -->
+<h3>5.4 AI评分系统：AI如何批改实验报告</h3>
+
+<p><b>实现步骤：</b></p>
+<ol>
+  <li><b>收集学生报告</b>：原理文本、5件器材(名称+用途)、数据表、实验结果(波长/声速/误差)、结论</li>
+  <li><b>收集后台数据</b>：_build_raw_data_summary() — 原始数据统计+波谷检测+采样点，用于验证学生报告是否如实填写</li>
+  <li><b>查询标准数据库</b>：standards_manager.query(T,f) — 2D插值得到标准波长/声速/极小值点位置</li>
+  <li><b>构建评分prompt</b>：评分标准+后台数据+标准参考+学生报告 → 发送LLM</li>
+  <li><b>LLM返回JSON</b>：五维分数(原理/器材/数据/结果/结论) + 详细评语 + 改进建议</li>
+  <li><b>UI展示</b>：分数填入界面，评语显示在文本框，自动切换评分标签页</li>
+</ol>
+
+<p><b>AI评分的独特优势：</b>三份信息交叉验证——</p>
+<table>
+<tr><th>信息源</th><th>用途</th></tr>
+<tr><td>学生填写的报告</td><td>判断学生理解程度</td></tr>
+<tr><td>后台采集的原始数据</td><td>验证学生是否如实填写，发现数据造假</td></tr>
+<tr><td>标准数据库参考值</td><td>提供精确量化对比基准（"声速应在348-352之间"）</td></tr>
+</table>
+
+<!-- 5.5 -->
+<h3>5.5 设备智能控制：自然语言操控实验设备</h3>
+
+<p><b>实现步骤：</b></p>
+<ol>
+  <li>用户输入："用35度2kHz前进测一组"</li>
+  <li>注入实验状态上下文（当前温频/方向/速度等）</li>
+  <li>LLM生成结构化JSON操作计划（6步：设温度→设频率→设方向→开始测量→等8秒→停止）</li>
+  <li>主窗口解析JSON → 步骤队列 → 串行执行（每步发送串口命令+delay）</li>
+  <li>完成后自动触发数据处理</li>
+</ol>
+
+<p>支持16种原子操作：set_temperature / set_frequency / set_speed / set_direction / start_measurement / stop_measurement / find_min_point / estop / reset / delay 等。</p>
+
+<!-- 5.6 -->
+<h3>5.6 标准数据库2D插值：为AI提供量化基准</h3>
+
+<p>12组标准数据（30/35/40/45°C × 1600/2000/2500Hz），通过SciPy LinearNDInterpolator实现双线性2D插值。任意温频组合（如36°C/1700Hz）均可插值获得标准波长、声速、极小值点位置。</p>
+
+<p><b>在AI中的应用：</b>AI评分时自动将标准参考值注入prompt，LLM据此判断学生结果的准确性。解决了LLM"无法凭空知道350m/s是否正确"的问题。</p>
+
+<!-- ==================== 六 ==================== -->
+<h2>六、与现有技术的详细对比</h2>
+
+<h3>6.1 场景对比：学生提问"声速公式是什么"</h3>
+<table>
+<tr><th></th><th>传统实验</th><th>通用AI ChatBot</th><th style="background:#e8f0fe">本发明</th></tr>
+<tr><td>回答方式</td><td>翻书/问老师</td><td>LLM从训练数据回忆</td><td style="background:#e8f0fe">RAG检索知识库 → LLM基于查到的原文回答</td></tr>
+<tr><td>准确性</td><td>取决于教材</td><td>⚠️ 可能"幻觉"编造</td><td style="background:#e8f0fe">✅ 引用知识库原文，有据可查</td></tr>
+</table>
+
+<h3>6.2 场景对比：学生完成实验后的分析</h3>
+<table>
+<tr><th></th><th>传统实验</th><th>通用AI</th><th style="background:#e8f0fe">本发明</th></tr>
+<tr><td>能看到什么</td><td>仅图表</td><td>无</td><td style="background:#e8f0fe">状态+原始数据统计+采样点+拟合结果</td></tr>
+<tr><td>分析输出</td><td>人工判断</td><td>无法分析</td><td style="background:#e8f0fe">数据质量+波形特征+理论对比+建议</td></tr>
+</table>
+
+<h3>6.3 场景对比：批改实验报告</h3>
+<table>
+<tr><th></th><th>教师批改</th><th>规则评分</th><th style="background:#e8f0fe">本发明AI评分</th></tr>
+<tr><td>速度</td><td>~10分钟/份</td><td>秒级</td><td style="background:#e8f0fe">秒级</td></tr>
+<tr><td>评分深度</td><td>取决于教师</td><td>浅层(字数/关键词)</td><td style="background:#e8f0fe">深层(语义理解)</td></tr>
+<tr><td>能否发现语义等同</td><td>✅</td><td>❌(关键词不匹配就扣分)</td><td style="background:#e8f0fe">✅(理解"信号源"="信号发生器")</td></tr>
+<tr><td>能否发现数据造假</td><td>可能(有经验教师)</td><td>❌</td><td style="background:#e8f0fe">✅(后台数据对账)</td></tr>
+<tr><td>评语</td><td>简短批注</td><td>固定模板</td><td style="background:#e8f0fe">针对内容的个性化详评+改进建议</td></tr>
+</table>
+
+<!-- ==================== 七 ==================== -->
+<h2>七、技术创新点汇总</h2>
+
+<table>
+<tr><th>编号</th><th>创新点</th><th>核心内容</th></tr>
+<tr><td>1</td><td><b>领域RAG知识库</b></td><td>173条QA+PDF；FAISS+BM25混合检索+RRF融合；LLM查询重写+上下文压缩；完全离线</td></tr>
+<tr><td>2</td><td><b>AI实验数据智能分析</b></td><td>AI接收原始数据统计摘要+采样点；综合状态+数据+RAG三重上下文；动态生成定量诊断和个性化建议</td></tr>
+<tr><td>3</td><td><b>AI智能评分</b></td><td>LLM语义理解替代规则评分；三份信息交叉验证（报告+后台数据+标准库）；防数据造假</td></tr>
+<tr><td>4</td><td><b>LLM设备控制</b></td><td>自然语言→JSON操作计划→串行执行；16种原子操作；状态上下文自动注入</td></tr>
+<tr><td>5</td><td><b>2D标准数据库+AI</b></td><td>SciPy双线性插值覆盖连续温频；为AI提供精确数值对比基准</td></tr>
+<tr><td>6</td><td><b>嵌入模型轻量化</b></td><td>ONNX加载1秒(vs 12秒)；tokenizers-Rust加载0.3秒；9环境变量强制离线；Windows线程安全</td></tr>
+</table>
+
+<p style="text-align:center;color:#888;margin-top:30px;">— 文档版本 v5.0 · 专利技术交底材料 —</p>
+
+</body>
+</html>
