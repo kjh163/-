@@ -36,6 +36,13 @@ D:\3/
 │   ├── theme.py              # 深色主题样式表
 │   └── eval.py               # 评估（预留）
 │
+├── instrument/               # 【信号源后台服务】（无 Qt 依赖，可嵌入）
+│   ├── rigol.py              # RIGOL DG800 驱动（pyvisa/VISA + SCPI）
+│   ├── service.py            # 无窗口后台服务（TCP + JSON 行协议）
+│   ├── client.py             # 线程安全的本地客户端
+│   ├── launcher.py           # 程序内无窗口启动/复用（ensure_service 等）
+│   └── __main__.py           # 入口：python -m instrument
+│
 ├── collect/                  # 【原始实验数据】
 │   ├── *.csv                 # 36 个 CSV 文件，记录距离(cm)/声压(dB)/时间(s)
 │   │                         # 命名规则: {序号}-{行程}s-{温度}t-{频率}khz-{电压}v.csv
@@ -139,17 +146,75 @@ D:\3/
   6. 未刷新恢复出厂设置 -20分
 - 综合分析区：拟合数据 + 操作评分 + 改进建议
 
-### 4. 极小值点自动定位
+### 4. 实验数据处理（按频率出六幅图）
+
+- **入口**：顶栏「实验数据处理」按钮，点开独立一页
+- **数据来源**：主界面「记录整组数据」/「导入数据组」累积的数据组（含温度、频率、实验声速）
+- **输出 6 幅图**（每个频率 2 幅，如 2.0 / 2.5 / 3.0 kHz 共 6 幅），同一页**放大单列**显示、可上下滚动：
+  - **温度-声速图**：横轴温度(℃)、纵轴实验声速(m/s)，散点 + 线性拟合（附拟合方程与 R²）
+  - **频率-声速图**：横轴频率(kHz)、纵轴实验声速(m/s)，该频率各温度的点 + 平均值参考线
+- 支持「导出全部图片(PNG)」，一键把 6 幅图保存到指定文件夹
+
+### 5. 极小值点自动定位
 
 - **寻找极小值点**：从拟合曲线找所有谷底，自动定位最近的一个，重复测量 3 次
 - **上一个/下一个**：控制小车自动移动到相邻极小值点（物理移动，到达后自动急停）
 - 读数自动填入右侧「极小值点读数」输入框（mm = 距离cm × 10 + 初始读数）
 
-### 5. 用户管理
+### 6. 用户管理
 
 - 登录/注册/修改密码
 - SHA256 密码哈希
 - 自动登录（记住我）
+
+### 7. 信号源后台服务（无窗口，可嵌入，替代 Ultra Sigma）
+
+`instrument/` 是一个不依赖 Qt 的独立包，直接用 pyvisa/VISA + SCPI 控制 RIGOL
+DG800 系列信号发生器（USB/USBTMC 或网口），并以**无窗口后台进程**常驻运行，
+对外提供本地接口：
+
+- **启动**：`python -m instrument`（默认监听 `127.0.0.1:52700`，启动即自动扫描并连接）
+- **接口**：TCP + JSON 行协议，每行一个请求/响应；调用方可用任意语言实现
+- **调用**：`instrument/client.py` 的 `SignalServiceClient`（线程安全），或用脚本直接发 JSON
+
+```python
+from instrument.client import SignalServiceClient
+
+with SignalServiceClient() as sg:          # 端口默认 52700
+    sg.apply(freq_hz=2000, vpp=10.0, waveform="SIN")   # 波形+频率+幅值(+偏移+输出)
+    print(sg.query("apply"))               # 查回波形/频率/幅值/偏移/相位
+```
+
+**后台无控制台 ＋ 在程序里直接操作**（`instrument/launcher.py`）：
+
+```python
+# 方式 A：从你的程序里“无窗口”拉起后台服务（pythonw + DETACHED_PROCESS），
+#         首次调用自动启动，之后复用；拿到客户端即可用
+from instrument.launcher import ensure_service
+sg = ensure_service()                       # 无控制台窗口
+sg.apply(freq_hz=2000, vpp=10.0)
+# sg.shutdown()                             # 需要时停掉服务
+
+# 方式 B：完全在进程内跑（无子进程、无控制台）
+from instrument.launcher import start_threaded_service
+from instrument.client import SignalServiceClient
+start_threaded_service()
+SignalServiceClient().apply(freq_hz=2000, vpp=10.0)
+```
+
+手动无窗口启动（不打开任何控制台）：`pythonw -m instrument --log-file %TEMP%\instrument_service.log`
+
+命令一览：`ping / status / list / connect / disconnect / apply / set_frequency /
+set_amplitude / set_waveform / set_offset / set_output / query / raw / shutdown`。
+`raw` 可直接下发《DG800 编程手册》里的任意 SCPI（如 `{"cmd":"raw","args":{"query":"*IDN?"}}"）。
+
+依赖：`pyvisa`（走 USB 需 VISA 运行时，如 NI-VISA）。驱动会自动优先使用
+`%SystemRoot%\System32\nivisa64.dll`（NI-VISA 本体）——因为部分机器上 `visa64.dll`
+是残缺的 IVI 路由器，会加载失败。
+
+> 该后台服务与上位机的 PyQt「信号调节系统」面板相互独立：面板仍直连仪器，
+> 后台服务供脚本 / 其他程序 / 常驻场景使用。同一台仪器同一时刻通常只能被一个
+> 程序占用，二者二选一使用即可。
 
 ## 拟合精度
 
@@ -219,3 +284,4 @@ git add -A
 git commit -m "描述你的修改"
 git push origin master:main
 ```
+# -
