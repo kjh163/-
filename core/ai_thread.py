@@ -5,15 +5,31 @@ AI 线程模块
 
 import base64
 import json
+import os
 import threading
+from pathlib import Path
 from typing import Optional, Callable, List
 from openai import OpenAI
 from rag.manager import RAGManager
 
 # DeepSeek API 配置（OpenAI 兼容接口）
+# 密钥不写入仓库：优先读环境变量 DEEPSEEK_API_KEY，
+# 其次读本地（已 gitignore 的）config/ai_key.txt。
 BASE_URL = "https://api.deepseek.com"
 MODEL_NAME = "deepseek-v4-flash"
-API_KEY = "REDACTED"
+
+
+def _load_api_key() -> str:
+    key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
+    if key:
+        return key
+    key_file = Path(__file__).resolve().parent.parent / "config" / "ai_key.txt"
+    if key_file.exists():
+        return key_file.read_text(encoding="utf-8").strip()
+    return ""
+
+
+API_KEY = _load_api_key()
 
 
 class AIThread:
