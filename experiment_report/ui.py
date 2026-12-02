@@ -17,6 +17,16 @@ from PyQt5.QtWidgets import (
 from PyQt5.QtCore import Qt, QDate
 from PyQt5.QtGui import QFont, QTextCursor
 
+
+def _apply_adaptive_size(dlg, **kwargs):
+    """按屏幕自适应设置弹窗大小。
+
+    延迟导入 core.ui_utils：core/__init__ 在导入期会加载 core.main_window，
+    而后者又导入本模块，故不能在模块顶层导入 core，否则形成环状导入。
+    """
+    from core.ui_utils import apply_adaptive_size
+    return apply_adaptive_size(dlg, **kwargs)
+
 # 临时开关：自动评分一律给满分（改回 False 即恢复真实评分）
 FORCE_FULL_SCORE = True
 
@@ -203,12 +213,8 @@ class ExperimentReportDialog(QDialog):
         self.setWindowFlags(self.windowFlags() & ~Qt.WindowContextHelpButtonHint)
         # — 自适应屏幕尺寸（避免在小屏/缩放下超出屏幕）—
         avail = QApplication.primaryScreen().availableGeometry()
-        scr_w = max(680, min(980, int(avail.width() * 0.92)))
-        scr_h = max(500, min(800, int(avail.height() * 0.92)))
-        scr_w = min(scr_w, avail.width())
-        scr_h = min(scr_h, avail.height())
-        self.resize(scr_w, scr_h)
-        self.setMinimumSize(min(680, scr_w), min(500, scr_h))
+        _apply_adaptive_size(self, min_w=760, min_h=560, max_w=1360, max_h=900,
+                            min_size_w=680, min_size_h=500)
         self.setStyleSheet(REPORT_STYLE)
 
         # 实验数据
@@ -278,7 +284,7 @@ class ExperimentReportDialog(QDialog):
         self.tabs = QTabWidget()
         self.tabs.addTab(self._scroll_page(self._create_student_tab()), "学生信息")
         self.tabs.addTab(self._scroll_page(self._create_principle_tab()), "实验原理")
-        self.tabs.addTab(self._create_equipment_tab(), "器材认识")
+        self.tabs.addTab(self._scroll_page(self._create_equipment_tab()), "器材认识")
         self.tabs.addTab(self._scroll_page(self._create_data_tab()), "实验数据")
         self.tabs.addTab(self._scroll_page(self._create_result_tab()), "实验结果")
         self.tabs.addTab(self._scroll_page(self._create_conclusion_tab()), "实验结论")
@@ -510,30 +516,21 @@ class ExperimentReportDialog(QDialog):
         self.equipment_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.Stretch)
         self.equipment_table.setColumnWidth(0, 50)
         self.equipment_table.verticalHeader().setVisible(False)
-        self.equipment_table.setMinimumHeight(180)
+        self.equipment_table.setMinimumHeight(290)
 
-        # 7行空白行，留给学生填写
-        self.equipment_table.setRowCount(7)
-        for i in range(7):
+        # 8行空白行，留给学生填写
+        self.equipment_table.setRowCount(8)
+        for i in range(8):
             self.equipment_table.setItem(i, 0, QTableWidgetItem(str(i + 1)))
 
         equip_layout.addWidget(self.equipment_table)
-        layout.addWidget(equip_group)
+        layout.addWidget(equip_group, 1)
 
         # 标准答案（隐藏，评分后显示）
         self.equip_answer_group = QGroupBox("标准答案（评分后展示）")
         self.equip_answer_group.setVisible(False)
         answer_out = QVBoxLayout(self.equip_answer_group)
         answer_out.setContentsMargins(8, 12, 8, 8)
-
-        answer_scroll = QScrollArea()
-        answer_scroll.setWidgetResizable(True)
-        answer_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
-        answer_scroll.setStyleSheet("QScrollArea { background-color: #FFFFFF; border: 1px solid #E5E7EB; border-radius: 4px; }")
-
-        answer_container = QWidget()
-        answer_layout = QVBoxLayout(answer_container)
-        answer_layout.setContentsMargins(0, 0, 0, 0)
 
         self.equip_answer_table = QTableWidget()
         self.equip_answer_table.setColumnCount(4)
@@ -545,16 +542,19 @@ class ExperimentReportDialog(QDialog):
         self.equip_answer_table.setColumnWidth(0, 50)
         self.equip_answer_table.verticalHeader().setVisible(False)
         self.equip_answer_table.setEditTriggers(QTableWidget.NoEditTriggers)
-        self.equip_answer_table.verticalHeader().setDefaultSectionSize(28)  # 每行固定高度
+        self.equip_answer_table.verticalHeader().setDefaultSectionSize(34)  # 每行固定高度
+        self.equip_answer_table.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.equip_answer_table.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
 
         correct_equipment = [
-            ("1", "超声波发射器", "Φ40 压电陶瓷", "产生超声波信号"),
-            ("2", "超声波接收器", "Φ40 压电陶瓷", "接收超声波信号"),
-            ("3", "精密导轨", "1000mm", "承载换能器并移动"),
-            ("4", "信号发生器", "40kHz 正弦波", "产生驱动信号"),
-            ("5", "示波器", "双通道数字示波器", "显示波形和相位"),
-            ("6", "温度计", "数字温度计 ±0.1℃", "测量环境温度"),
-            ("7", "游标卡尺", "0-150mm / 0.02mm", "测量距离"),
+            ("1", "信号发生器", "DG800系列正弦波", "产生并驱动声波信号"),
+            ("2", "全频扬声器", "8Ω 全频", "作为声源发出声波"),
+            ("3", "变温驻波管", "带温控金属管", "形成驻波并调节管内温度"),
+            ("4", "声探管", "细探管", "探测管内声压分布"),
+            ("5", "导轨", "1000mm", "承载传声器匹配块并移动"),
+            ("6", "温控系统", "数字温控 ±0.1℃", "控制实验环境温度"),
+            ("7", "温度计", "数字温度计 ±0.1℃", "测量环境温度"),
+            ("8", "游标卡尺", "0-150mm / 0.02mm", "测量距离"),
         ]
         self.equip_answer_table.setRowCount(len(correct_equipment))
         for i, (seq, name, spec, usage) in enumerate(correct_equipment):
@@ -562,28 +562,12 @@ class ExperimentReportDialog(QDialog):
             self.equip_answer_table.setItem(i, 1, QTableWidgetItem(name))
             self.equip_answer_table.setItem(i, 2, QTableWidgetItem(spec))
             self.equip_answer_table.setItem(i, 3, QTableWidgetItem(usage))
-        answer_layout.addWidget(self.equip_answer_table)
-        answer_scroll.setWidget(answer_container)
-        answer_out.addWidget(answer_scroll)
+
+        # 表格高度按内容自适应：容纳表头 + 全部行，最后一行不再被遮挡、无需内部滚动
+        hdr_h = max(38, self.equip_answer_table.horizontalHeader().sizeHint().height())
+        self.equip_answer_table.setFixedHeight(hdr_h + len(correct_equipment) * 34 + 6)
+        answer_out.addWidget(self.equip_answer_table)
         layout.addWidget(self.equip_answer_group)
-
-        # 实验装置示意图说明
-        sketch_group = QGroupBox("实验装置示意图说明")
-        sketch_layout = QVBoxLayout(sketch_group)
-        sketch_layout.setContentsMargins(12, 16, 12, 12)
-
-        self.sketch_edit = QTextEdit()
-        self.sketch_edit.setPlaceholderText("请描述实验装置连接方式与布局...")
-        self.sketch_edit.setMaximumHeight(120)
-        self.sketch_edit.setText(
-            "信号发生器输出端连接超声波发射器，发射器固定在导轨一端；"
-            "接收器固定在导轨滑块上，可沿导轨移动；"
-            "接收器信号接入示波器通道1，信号发生器输出接入示波器通道2，"
-            "通过观察李萨如图形或波形相位变化确定声波波长。"
-        )
-        sketch_layout.addWidget(self.sketch_edit)
-
-        layout.addWidget(sketch_group)
 
         return tab
 
@@ -687,10 +671,6 @@ class ExperimentReportDialog(QDialog):
         self.input_speed = self._make_input("")
         self.input_speed.setPlaceholderText("自动计算或手动输入")
         form.addRow("测量声速 v (m/s):", self.input_speed)
-
-        self.input_speed_corrected = self._make_input("")
-        self.input_speed_corrected.setPlaceholderText("温度修正后")
-        form.addRow("修正声速 v₀ (m/s):", self.input_speed_corrected)
 
         self.input_theory_speed = self._make_input("")
         self.input_theory_speed.setPlaceholderText("自动计算或手动输入")
@@ -811,21 +791,23 @@ class ExperimentReportDialog(QDialog):
 
     # 器材正确答案（用于自主比对评分）
     EQUIPMENT_ANSWERS = [
-        {"name": "超声波发射器", "keywords": ["发射器", "超声波", "发射"]},
-        {"name": "超声波接收器", "keywords": ["接收器", "超声波", "接收"]},
-        {"name": "精密导轨",       "keywords": ["导轨", "精密", "滑轨"]},
-        {"name": "信号发生器",     "keywords": ["信号发生器", "信号源", "函数发生器"]},
-        {"name": "示波器",         "keywords": ["示波器", "数字示波器"]},
-        {"name": "温度计",         "keywords": ["温度计", "测温"]},
-        {"name": "游标卡尺",       "keywords": ["游标卡尺", "卡尺", "量具"]},
+        {"name": "信号发生器",   "keywords": ["信号发生器", "信号发生系统", "信号源", "函数发生器"]},
+        {"name": "全频扬声器",   "keywords": ["全频扬声器", "扬声器", "喇叭"]},
+        {"name": "变温驻波管",   "keywords": ["变温驻波管", "驻波管", "变温"]},
+        {"name": "声探管",       "keywords": ["声探管", "探管", "声探"]},
+        {"name": "导轨",         "keywords": ["导轨", "精密", "滑轨"]},
+        {"name": "温控系统",     "keywords": ["温控系统", "温控", "温度控制"]},
+        {"name": "温度计",       "keywords": ["温度计", "测温"]},
+        {"name": "游标卡尺",     "keywords": ["游标卡尺", "卡尺", "量具"]},
     ]
 
     EQUIPMENT_USAGE_KEYWORDS = [
-        ["产生", "发射", "信号", "超声波"],
-        ["接收", "信号", "超声波", "换能"],
-        ["移动", "承载", "换能器", "滑动"],
-        ["产生", "驱动", "信号", "激励"],
-        ["显示", "波形", "相位", "观测"],
+        ["产生", "驱动", "声波", "信号"],
+        ["声源", "发出", "产生", "声波"],
+        ["驻波", "温度", "调节", "形成"],
+        ["探测", "声压", "分布"],
+        ["承载", "移动", "传声器", "滑动"],
+        ["控制", "温控", "温度", "环境"],
         ["测量", "温度", "环境"],
         ["测量", "距离", "长度"],
     ]
@@ -882,7 +864,6 @@ class ExperimentReportDialog(QDialog):
             spin.setSingleStep(0.5)
             spin.setValue(0)
             spin.setFixedWidth(70)
-            spin.setSuffix(f" / {max_val}")
             spin.setReadOnly(True)
             spin.setButtonSymbols(QAbstractSpinBox.NoButtons)
             spin.valueChanged.connect(self._update_total_score)
@@ -1035,11 +1016,9 @@ class ExperimentReportDialog(QDialog):
         # 4. 实验结果 (0-25)
         result_score = 0.0
         if self.input_wavelength.text().strip():
-            result_score += 6
+            result_score += 8
         if self.input_speed.text().strip():
-            result_score += 6
-        if self.input_speed_corrected.text().strip():
-            result_score += 4
+            result_score += 8
         if self.input_error.text().strip():
             result_score += 4
         try:
@@ -1087,7 +1066,7 @@ class ExperimentReportDialog(QDialog):
 
         row_results = []
         total_score = 0.0
-        per_row_max = 20.0 / len(self.EQUIPMENT_ANSWERS)  # 每行满分约 2.86
+        per_row_max = 20.0 / len(self.EQUIPMENT_ANSWERS)  # 每行满分 20/5 = 4
 
         for i in range(eq_max):
             name_item = self.equipment_table.item(i, 1)
@@ -1110,19 +1089,20 @@ class ExperimentReportDialog(QDialog):
                     if correct["name"] in student_name or student_name in correct["name"]:
                         name_matched = True
 
-            # 用途匹配（关键词覆盖数）
+            # 用途匹配（命中任一关键词即算覆盖）
             usage_hits = 0
             if student_usage:
                 for kw in usage_kw:
                     if kw in student_usage:
                         usage_hits += 1
+            usage_matched = usage_hits > 0
 
-            # 该行得分
+            # 该行得分：名称匹配 2 分 + 用途命中 2 分（每行满分 4 分）
             row_score = 0.0
             if name_matched:
                 row_score += per_row_max * 0.5
-            usage_ratio = usage_hits / max(len(usage_kw), 1)
-            row_score += per_row_max * 0.5 * usage_ratio
+            if usage_matched:
+                row_score += per_row_max * 0.5
             total_score += row_score
 
             row_results.append({
@@ -1130,6 +1110,7 @@ class ExperimentReportDialog(QDialog):
                 "correct_name": correct["name"],
                 "student_name": student_name,
                 "name_match": name_matched,
+                "usage_match": usage_matched,
                 "usage_hits": usage_hits,
                 "usage_total": len(usage_kw),
                 "row_score": row_score,
@@ -1173,7 +1154,7 @@ class ExperimentReportDialog(QDialog):
         fn()
 
     def _build_experiment_analysis(self) -> str:
-        """根据实验条件、数据质量、波形拟合与声速结果生成结构化分析"""
+        """根据实验条件、数据质量、波长与声速结果生成结构化分析"""
         def _num(txt):
             try:
                 return float(str(txt).replace('%', '').strip())
@@ -1192,6 +1173,7 @@ class ExperimentReportDialog(QDialog):
         # 二、数据采集与质量
         L.append("二、数据采集")
         n = len(self.distance_data)
+        table_rows = self.data_table.rowCount() if hasattr(self, "data_table") else 0
         if n:
             d = np.asarray(self.distance_data, dtype=float)
             L.append(
@@ -1202,29 +1184,21 @@ class ExperimentReportDialog(QDialog):
                 vv = np.asarray(self.voice_data, dtype=float)
                 L.append(f"  · 声压范围 {vv.min():.1f} ~ {vv.max():.1f} dB（幅度 {vv.max() - vv.min():.1f} dB）")
             L.append("  · 评价：" + ("采样充分，波形完整" if n >= 40 else "数据点偏少，建议扩大采样范围"))
+        elif table_rows:
+            L.append(f"  · 已导入测量数据 {table_rows} 行")
+            L.append("  · 评价：已导入数据，可用于计算")
         else:
-            L.append("  · 未采集到数据（可先导入 CSV 或开始测量）")
+            L.append("  · 未采集到数据（可先导入数据或开始测量）")
 
-        # 三、波形拟合
-        L.append("三、波形拟合")
-        fr = self.fit_result or {}
-        if fr:
-            r2 = float(fr.get('r_squared', 0) or 0)
-            source = fr.get('source', '未知')
-            grade = "优秀" if r2 > 0.9 else "良好" if r2 > 0.7 else "一般" if r2 > 0.5 else "较差"
-            L.append(f"  · 拟合方法：{source}，拟合优度 R² = {r2:.4f}（{grade}）")
-            wl = fr.get('wavelength', 0) or 0  # cm
-            per = fr.get('fundamental_period', wl / 2 if wl else 0)
-            if wl:
-                L.append(f"  · 波长 λ = {wl:.2f} cm，半波长 = {per:.2f} cm")
-            max_v = fr.get('max_voltage', 0) or 0
-            min_v = fr.get('min_voltage', 0) or 0
-            if max_v and min_v:
-                L.append(f"  · 拟合声压范围 {min_v:.1f} ~ {max_v:.1f} dB")
-            L.append("  · 评价：" + ("波形与余弦模型吻合良好" if r2 > 0.8
-                                   else "波形存在畸变，建议检查换能器对准与温度稳定"))
+        # 三、波长
+        L.append("三、波长")
+        wl = self._compute_wavelength_cm()
+        if wl > 0:
+            L.append(f"  · 波长 λ = {wl:.3f} cm，半波长 λ/2 = {wl / 2:.3f} cm")
+            if self.freq_khz:
+                L.append(f"  · 对应频率 f = {self.freq_khz:.2f} kHz")
         else:
-            L.append("  · 暂无拟合结果（在主窗口完成波形拟合后此处会自动填充）")
+            L.append("  · 暂未获得波长（可在「实验结果」页填写波长，或导入含极小值点的数据）")
 
         # 四、声速结果与误差
         L.append("四、声速结果")
@@ -1241,13 +1215,7 @@ class ExperimentReportDialog(QDialog):
                                    else "误差偏大，可复核读数与波长计算" if err < 5
                                    else "误差较大，建议检查测量过程"))
         else:
-            wl = (self.fit_result or {}).get('wavelength', 0) or 0
-            if wl:
-                v_calc = wl * self.freq_khz * 10.0  # cm × kHz × 10 = m/s
-                L.append(f"  · 由拟合波长推算：v = λ·f = {wl:.2f}cm × {self.freq_khz:.2f}kHz = {v_calc:.2f} m/s")
-                L.append(f"  · 与理论值偏差 {v_calc - v_theory:+.2f} m/s")
-            else:
-                L.append("  · 尚未获得声速结果（可在「实验结果」页填写或先做波形拟合）")
+            L.append("  · 尚未获得声速结果（可在「实验结果」页填写）")
 
         # 五、与标准数据对比
         sp = getattr(self, 'standard_point', None)
@@ -1355,12 +1323,12 @@ class ExperimentReportDialog(QDialog):
             score -= deductions_1
             detail.append(f"初始读数错误 {self.init_read_error_count} 次: -{deductions_1}分")
 
-        # (2) 图像匹配（用 R² 判断）
+        # (2) 图像匹配（用 R² 判断）——仅在确有波形拟合结果时才判分
         fr = self.fit_result or {}
-        r2 = fr.get('r_squared', 0)
-        if r2 < 0.6:
+        r2 = fr.get('r_squared', None)
+        if r2 is not None and float(r2) < 0.6:
             score -= 5
-            detail.append(f"拟合波形与标准图像不匹配 (R²={r2:.3f}): -5分")
+            detail.append(f"拟合波形与标准图像不匹配 (R²={float(r2):.3f}): -5分")
 
         # (3) 极小值点读数偏离标准值 10mm 扣 5 分（每3次读数取平均）
         # 优先使用 standards.json 插值位置，否则使用拟合位置
@@ -1517,13 +1485,11 @@ class ExperimentReportDialog(QDialog):
             name = row_info.get("correct_name", "?")
             student = row_info.get("student_name", "（未填写）")
             match = "✓" if row_info.get("name_match") else "✗"
-            hits = row_info.get("usage_hits", 0)
-            total_kw = row_info.get("usage_total", 1)
-            pct = int(hits / max(total_kw, 1) * 100)
+            usage_ok = "✓" if row_info.get("usage_match") else "✗"
             score = row_info.get("row_score", 0)
             lines.append(
                 f"  {match} 器材{row_info['row']}: 学生填\"{student}\"，"
-                f"标准答案\"{name}\"，用途关键词覆盖 {hits}/{total_kw} ({pct}%)，"
+                f"标准答案\"{name}\"，用途 {usage_ok}，"
                 f"本项得分 {score:.1f}"
             )
         return "\n".join(lines)
@@ -1673,15 +1639,6 @@ class ExperimentReportDialog(QDialog):
         # 误差
         self.input_error.setText(f"{last['error']:.2f}")
 
-        # 温度修正声速
-        try:
-            temp = float(last['temp'])
-            v_exp = float(last['v_exp'])
-            v0 = v_exp * (1 + 0.00183 * temp)
-            self.input_speed_corrected.setText(f"{v0:.2f}")
-        except ValueError:
-            pass
-
         QMessageBox.information(self, "导入成功",
             f"已导入 {len(groups)} 组数据中的最新一组\n"
             f"温度={last['temp']:.1f}℃ 频率={last['freq_khz']:.1f}kHz")
@@ -1731,7 +1688,7 @@ class ExperimentReportDialog(QDialog):
             return None
 
     def _autofill_results(self, only_empty: bool = True):
-        """自动填写「实验结果」：波长→声速→修正声速→理论声速→相对误差。
+        """自动填写「实验结果」：波长→声速→理论声速→相对误差。
 
         only_empty=True（默认）时**只填空白字段**，不覆盖手动输入的内容。
         """
@@ -1758,10 +1715,8 @@ class ExperimentReportDialog(QDialog):
         if v_exp > 0 and (not only_empty or _blank(self.input_speed)):
             self.input_speed.setText(f"{v_exp:.2f}")
 
-        # 修正声速（用界面上现有的声速）
+        # 用界面上现有的声速（供相对误差使用）
         v_now = self._as_float(self.input_speed.text())
-        if v_now and (not only_empty or _blank(self.input_speed_corrected)):
-            self.input_speed_corrected.setText(f"{v_now * (1 + 0.00183 * temp):.2f}")
 
         # 理论声速
         v_theory = 331.3 + 0.606 * temp
@@ -1776,13 +1731,14 @@ class ExperimentReportDialog(QDialog):
     # ==================== 演示用：打开自动填满 ====================
 
     DEMO_EQUIPMENT = [
-        ("超声波发射器", "Φ40 压电陶瓷", "产生并发射超声波信号"),
-        ("超声波接收器", "Φ40 压电陶瓷", "接收超声波信号并转换为电信号"),
-        ("精密导轨", "1000mm 螺纹导轨", "承载换能器并精确移动距离"),
-        ("信号发生器", "DG800 系列 / 正弦波", "产生驱动发射器的超声信号"),
-        ("示波器", "双通道数字示波器", "显示波形与相位，观察李萨如图形"),
+        ("信号发生器", "DG800系列正弦波", "产生并驱动声波信号"),
+        ("全频扬声器", "8Ω 全频", "作为声源发出声波"),
+        ("变温驻波管", "带温控金属管", "形成驻波并调节管内温度"),
+        ("声探管", "细探管", "探测管内声压分布"),
+        ("导轨", "1000mm 螺纹导轨", "承载传声器匹配块并移动"),
+        ("温控系统", "数字温控 ±0.1℃", "控制实验环境温度"),
         ("温度计", "数字温度计 ±0.1℃", "测量实验环境温度"),
-        ("游标卡尺", "0-150mm / 0.02mm", "测量换能器间距（距离）"),
+        ("游标卡尺", "0-150mm / 0.02mm", "测量距离"),
     ]
 
     def _fill_demo_data(self):
@@ -1814,7 +1770,7 @@ class ExperimentReportDialog(QDialog):
             f"实验声速 v = {v} m/s，与理论声速 {theory} m/s 相比，相对误差约 {err}%，"
             "实验结果与理论值符合较好，达到预期精度。\n\n"
             "二、误差分析\n"
-            "1. 换能器端面位置与导轨读数之间存在系统偏差，使极小值点定位偏移；\n"
+            "1. 传声器匹配块端面位置与导轨读数之间存在系统偏差，使极小值点定位偏移；\n"
             "2. 环境温度波动引起声速变化（v ≈ 331.3 + 0.606t）；\n"
             "3. 声压极小值位置靠人眼/仪表判断，存在读数误差；\n"
             "4. 信号发生器的频率与幅度存在轻微漂移。\n\n"
@@ -1959,14 +1915,6 @@ class ExperimentReportDialog(QDialog):
                 self.input_wavelength.setText(f"{wavelength_cm:.3f}")
                 self.input_speed.setText(f"{speed_ms:.2f}")
 
-                # 温度修正
-                try:
-                    temp = float(self.input_temp.text() or "20.0")
-                    v0 = speed_ms * (1 + 0.00183 * temp)
-                    self.input_speed_corrected.setText(f"{v0:.2f}")
-                except ValueError:
-                    pass
-
                 # 计算误差
                 try:
                     theory = float(self.input_theory_speed.text() or "340.0")
@@ -2022,10 +1970,8 @@ class ExperimentReportDialog(QDialog):
         preview = QDialog(self)
         preview.setWindowTitle("报告预览")
         pav = QApplication.primaryScreen().availableGeometry()
-        pw = min(760, max(420, int(pav.width() * 0.7)))
-        ph = min(760, max(380, int(pav.height() * 0.85)))
-        preview.resize(pw, ph)
-        preview.setMinimumSize(min(420, pw), min(380, ph))
+        pw, ph = _apply_adaptive_size(preview, min_w=640, min_h=520, max_w=1000, max_h=860,
+                                     min_size_w=420, min_size_h=380)
         preview.setStyleSheet(REPORT_STYLE)
         preview.move(pav.left() + (pav.width() - pw) // 2,
                      pav.top() + (pav.height() - ph) // 2)
@@ -2148,7 +2094,6 @@ class ExperimentReportDialog(QDialog):
         results = [
             ("测量波长 λ", f"{self.input_wavelength.text()} cm"),
             ("测量声速 v", f"{self.input_speed.text()} m/s"),
-            ("修正声速 v₀", f"{self.input_speed_corrected.text()} m/s"),
             ("理论声速", f"{self.input_theory_speed.text()} m/s"),
             ("相对误差", self.input_error.text()),
         ]
@@ -2258,7 +2203,6 @@ class ExperimentReportDialog(QDialog):
         l.append("|------|------|")
         l.append(f"| 测量波长 λ | **{self.input_wavelength.text()} cm** |")
         l.append(f"| 测量声速 v | **{self.input_speed.text()} m/s** |")
-        l.append(f"| 修正声速 v₀ | **{self.input_speed_corrected.text()} m/s** |")
         l.append(f"| 理论声速 | {self.input_theory_speed.text()} m/s |")
         l.append(f"| 相对误差 | **{self.input_error.text()}** |")
         l.append("")
@@ -2503,7 +2447,6 @@ class ExperimentReportDialog(QDialog):
 <table class="info-table">
 <tr><td>测量波长 λ</td><td class="result">{self.input_wavelength.text()} cm</td></tr>
 <tr><td>测量声速 v</td><td class="result">{self.input_speed.text()} m/s</td></tr>
-<tr><td>修正声速 v₀</td><td class="result">{self.input_speed_corrected.text()} m/s</td></tr>
 <tr><td>理论声速</td><td>{self.input_theory_speed.text()} m/s</td></tr>
 <tr><td>相对误差</td><td class="result">{self.input_error.text()}</td></tr>
 </table>
@@ -2563,7 +2506,6 @@ class ExperimentReportDialog(QDialog):
             "results": {
                 "wavelength": self.input_wavelength.text(),
                 "speed": self.input_speed.text(),
-                "speed_corrected": self.input_speed_corrected.text(),
                 "theory_speed": self.input_theory_speed.text(),
                 "error": self.input_error.text(),
             },

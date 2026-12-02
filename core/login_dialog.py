@@ -5,15 +5,20 @@ import os
 from PyQt5.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
     QPushButton, QWidget, QGroupBox, QMessageBox, QFrame,
-    QCheckBox,
+    QCheckBox, QSizePolicy,
 )
-from PyQt5.QtCore import Qt
+from PyQt5.QtCore import Qt, QTimer
 from PyQt5.QtGui import QFont, QPixmap
 
 try:
     from .user_manager import UserManager
 except ImportError:
     from user_manager import UserManager
+
+try:
+    from .ui_utils import apply_adaptive_size
+except ImportError:
+    from ui_utils import apply_adaptive_size
 
 LOGIN_STYLE = """
 QDialog {
@@ -91,7 +96,8 @@ class LoginDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("声速测量实验上位机 - 登录")
-        self.setFixedSize(1000, 660)
+        # 自适应屏幕：按可用区域计算（上限即原固定尺寸 1000×660，小屏自动收缩）
+        apply_adaptive_size(self, min_w=820, min_h=560, max_w=1000, max_h=660, fix=True)
         self.setStyleSheet(LOGIN_STYLE)
         self.setWindowFlags(self.windowFlags() & ~Qt.WindowContextHelpButtonHint)
 
@@ -221,18 +227,19 @@ class LoginDialog(QDialog):
         """)
         image_frame_layout = QVBoxLayout(image_frame)
         image_frame_layout.setContentsMargins(8, 8, 8, 8)
-        image_frame_layout.setAlignment(Qt.AlignCenter)
 
         self.device_image = QLabel()
         self.device_image.setAlignment(Qt.AlignCenter)
         self.device_image.setStyleSheet("border: none; background: transparent;")
+        self.device_image.setMinimumSize(1, 1)  # 不按原图尺寸撑大布局
+        self.device_image.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
         image_frame_layout.addWidget(self.device_image)
 
         diagram_layout.addWidget(image_frame, 1)
         main_layout.addWidget(diagram_widget, 1)
 
     def _load_device_images(self):
-        """加载实验装置图"""
+        """加载实验装置图（保存原图，显示时按可用区域等比缩放）"""
         assets_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "login_assets")
         target = os.path.join(assets_dir, "实验装置.png")
         if not os.path.isfile(target):
@@ -242,15 +249,33 @@ class LoginDialog(QDialog):
         if not os.path.isfile(target):
             target = None
 
+        self._device_pixmap = None
         if target and os.path.isfile(target):
             pix = QPixmap(target)
             if not pix.isNull():
-                scaled = pix.scaledToWidth(self.width() - 120, Qt.SmoothTransformation)
-                self.device_image.setPixmap(scaled)
+                self._device_pixmap = pix
+                QTimer.singleShot(0, self._fit_device_image)
                 return
 
         self.device_image.setText("暂无实验装置图")
         self.device_image.setStyleSheet("color: #000000; font-size: 14px; padding: 40px; border: none;")
+
+    def _fit_device_image(self):
+        """把装置图等比缩放到标签可用区域：既完整显示、又不撑大布局"""
+        pix = getattr(self, "_device_pixmap", None)
+        if pix is None:
+            return
+        size = self.device_image.size()
+        if size.width() <= 2 or size.height() <= 2:
+            return
+        self.device_image.setPixmap(
+            pix.scaled(size, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        )
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        # 布局稳定后再按可用区域缩放装置图
+        QTimer.singleShot(0, self._fit_device_image)
 
     def _do_login(self):
         """执行登录验证"""
@@ -279,7 +304,7 @@ class LoginDialog(QDialog):
         """显示注册对话框"""
         dlg = QDialog(self)
         dlg.setWindowTitle("注册新用户")
-        dlg.setFixedSize(400, 380)
+        apply_adaptive_size(dlg, min_w=340, min_h=340, max_w=400, max_h=380, fix=True)
         dlg.setStyleSheet("""
             QDialog {
                 background-color: #FFFFFF;

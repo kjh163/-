@@ -2,5 +2,9 @@
   {
     "path": "d:\\3\\dataset\\sft_data.jsonl",
     "type": "jsonl"
+  },
+  {
+    "path": "e:\\3\\dataset\\sft_data.jsonl",
+    "type": "jsonl"
   }
 ]

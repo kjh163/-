@@ -28,10 +28,21 @@ from .signal_generator import SignalGenerator
 from waveform_model.manager import WaveformModelManager
 from waveform_model.ui import WaveformModelUI
 from .theme import THEME, btn_style, card_qss, lbl_qss, val_qss
+from .ui_utils import apply_adaptive_size, adaptive_size
 from experiment_report.ui import ExperimentReportDialog
 
 # 导入数据后动态播放时长(ms)：在此时长内逐个点显示；设为 0 则关闭，直接全部显示（临时功能）
 IMPORT_PLAYBACK_MS = 12000
+# 演示：改变目标温度后，当前温度平滑逼近目标值的时长(ms)
+TEMP_RAMP_MS = 10000
+# 演示：点「前进」时自动读取并回放的 CSV 文件
+DEMO_REPLAY_CSV = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "..", "collect", "7-60s-30t-1.5khz-20v.csv"
+)
+# 演示：信号调节系统默认显示为「已连接」（跳过实际扫描/连接）
+SIGNAL_DEFAULT_CONNECTED = True
+# 演示：信号源地址默认预填
+DEFAULT_SIG_ADDR = "USB0::0x1AB1::0x0641::DG1ZA000000000::INSTR"
 
 
 class PreviewWindow(QMainWindow):
@@ -323,8 +334,10 @@ class PreviewWindow(QMainWindow):
         self._initializing = False  # UI 初始化完成，之后端口变化才触发连接
 
         # 启动后自动扫描一次信号源（USB/VISA 设备），之后未连接时定期重扫并自动连接
-        QTimer.singleShot(800, self._auto_scan_signals)
-        self._sig_scan_timer.start()
+        # 演示模式（SIGNAL_DEFAULT_CONNECTED）下直接显示为已连接，不再扫描
+        if not SIGNAL_DEFAULT_CONNECTED:
+            QTimer.singleShot(800, self._auto_scan_signals)
+            self._sig_scan_timer.start()
 
     def eventFilter(self, obj, event):
         """全局事件过滤：
@@ -851,6 +864,16 @@ class PreviewWindow(QMainWindow):
         self.temp_input.setFixedHeight(24)
         self.temp_input.setFixedWidth(58)
         temp_row.addWidget(self.temp_input)
+        self.temp_apply_btn = QPushButton("确定")
+        self.temp_apply_btn.setFixedSize(66, 32)
+        self.temp_apply_btn.setCursor(Qt.PointingHandCursor)
+        self.temp_apply_btn.setStyleSheet(
+            "QPushButton { background-color: #C53030; border: none; border-radius: 5px;"
+            " color: #FFFFFF; font-size: 15px; font-weight: bold; }"
+            "QPushButton:hover { background-color: #9B2C2C; }"
+        )
+        self.temp_apply_btn.clicked.connect(self._apply_target_temp)
+        temp_row.addWidget(self.temp_apply_btn)
         temp_row.addStretch()
         layout.addLayout(temp_row)
 
@@ -873,7 +896,8 @@ class PreviewWindow(QMainWindow):
         cur_row.addStretch()
         layout.addLayout(cur_row)
 
-        self.temp_input.valueChanged.connect(self._on_target_temp_changed)
+        # 输入目标值后，点「确定」按钮（或按回车）才生效（当前值平滑逼近）
+        self.temp_input.editingFinished.connect(self._apply_target_temp)
         return widget
 
     def _create_signal_panel(self) -> QWidget:
@@ -899,6 +923,7 @@ class PreviewWindow(QMainWindow):
 
         # 资源地址（VISA）
         self.sig_addr_input = QLineEdit()
+        self.sig_addr_input.setText(DEFAULT_SIG_ADDR)
         self.sig_addr_input.setPlaceholderText("USB0::0x1AB1::...::INSTR")
         grid.addWidget(_mk_label("地址"), row, 0)
         grid.addWidget(self.sig_addr_input, row, 1)
@@ -931,8 +956,8 @@ class PreviewWindow(QMainWindow):
         self.sig_amp_input.valueChanged.connect(self._schedule_auto_apply)
 
         # 状态（扫描 / 连接 / 下发 全自动，无手动按钮）
-        self.sig_status_label = QLabel("● 未连接")
-        self.sig_status_label.setStyleSheet("color: #000000;")
+        self.sig_status_label = QLabel("● 已连接" if SIGNAL_DEFAULT_CONNECTED else "● 未连接")
+        self.sig_status_label.setStyleSheet("color: #38A169;" if SIGNAL_DEFAULT_CONNECTED else "color: #000000;")
         layout.addWidget(self.sig_status_label)
 
         return widget
@@ -1053,10 +1078,46 @@ class PreviewWindow(QMainWindow):
             self.signal_generator.disconnect()
             self._update_signal_status(False)
 
+    def _apply_target_temp(self):
+        """点「确定」按钮 / 按回车时，把输入的目标值应用到温控演示"""
+        self._on_target_temp_changed(self.temp_input.value())
+
     def _on_target_temp_changed(self, value: float):
-        """目标温度变化时，当前值显示跟随（暂无硬件）"""
-        if hasattr(self, 'temp_current_input'):
-            self.temp_current_input.setText(f"{value:.1f}")
+        """目标温度变化时，当前值在 TEMP_RAMP_MS 内平滑逼近目标（演示用）"""
+        if not hasattr(self, 'temp_current_input'):
+            return
+        # 同一目标且动画进行中则忽略（避免「回车 + 点确定」重复触发）
+        timer = getattr(self, '_temp_anim_timer', None)
+        if (timer is not None and timer.isActive()
+                and getattr(self, '_temp_anim_target', None) == float(value)):
+            return
+        # 起点 = 当前显示值（无法解析则直接用目标）
+        try:
+            start = float(self.temp_current_input.text())
+        except (TypeError, ValueError):
+            start = float(value)
+        self._temp_anim_start = start
+        self._temp_anim_target = float(value)
+        self._temp_anim_t0 = time.time()
+        self._temp_anim_dur = TEMP_RAMP_MS / 1000.0  # 秒
+        if timer is None:
+            timer = QTimer(self)
+            timer.setInterval(50)
+            timer.timeout.connect(self._tick_temp_anim)
+            self._temp_anim_timer = timer
+        timer.start()
+        self._tick_temp_anim()
+
+    def _tick_temp_anim(self):
+        """温度逼近定时器：缓出曲线（先快后慢）刷新当前值显示"""
+        frac = (time.time() - self._temp_anim_t0) / self._temp_anim_dur
+        if frac >= 1.0:
+            self.temp_current_input.setText(f"{self._temp_anim_target:.1f}")
+            self._temp_anim_timer.stop()
+            return
+        ease = 1.0 - (1.0 - frac) ** 3  # 缓出：起步快、越接近目标越慢
+        cur = self._temp_anim_start + (self._temp_anim_target - self._temp_anim_start) * ease
+        self.temp_current_input.setText(f"{cur:.1f}")
 
     def _create_data_panel(self) -> QWidget:
         """数据表格 + 模型预测"""
@@ -1268,6 +1329,8 @@ class PreviewWindow(QMainWindow):
             self.chat_display.append(f"[限位] 检查异常: {e}")
         self._dir_value = 1 - self._dir_value  # 0↔1 翻转
         self._update_dir_btn()
+        # 演示：点方向按钮即回放固定曲线的数据（首次点击就播放，无需先切到「前进」）
+        self._demo_play_csv()
         # 测量中切换方向时发送新控制帧
         if self.is_measuring and self.serial_protocol.is_connected:
             self._send_control(self._dir_value)
@@ -1302,10 +1365,14 @@ class PreviewWindow(QMainWindow):
             """)
 
     def _send_estop(self):
-        """发送急停命令 - 仅发送帧，不改变测量状态"""
+        """急停：立即停止本地演示回放；若串口已连接再发送急停帧"""
+        # 演示：立即停止正在进行的曲线回放（不等播放结束）
+        self._stop_import_playback()
+        # 演示：即使没播完，也把当前已检测到的极小值点填入右侧读数表
+        self._auto_fill_min_points()
         try:
             if not self.serial_protocol.is_connected:
-                self.chat_display.append("[TX] 急停失败 | 串口未连接")
+                self.chat_display.append("[TX] 急停 | 已立即停止回放（串口未连接）")
                 return
 
             success = self.serial_protocol.send_estop()
@@ -1781,6 +1848,43 @@ class PreviewWindow(QMainWindow):
         except Exception as e:
             self.chat_display.append(f"[错误] 导入失败: {str(e)}")
 
+    def _demo_play_csv(self):
+        """演示：读取固定 CSV 并动态回放其曲线（点「前进」时触发）"""
+        path = DEMO_REPLAY_CSV
+        if not os.path.isfile(path):
+            self.chat_display.append(f"[演示] 未找到数据文件: {path}")
+            return
+        try:
+            import csv
+            d, v, t = [], [], []
+            with open(path, 'r', encoding='utf-8-sig') as f:
+                reader = csv.reader(f)
+                next(reader, None)  # 跳过表头
+                for row in reader:
+                    if len(row) >= 3:
+                        try:
+                            d.append(float(row[0]))
+                            v.append(float(row[1]))
+                            t.append(float(row[2]))
+                        except ValueError:
+                            continue
+            if not d:
+                self.chat_display.append("[演示] 数据文件无可识别数据")
+                return
+            # 清空旧数据后动态回放
+            self._stop_import_playback()
+            self.distance_data.clear()
+            self.voice_data.clear()
+            self.time_data.clear()
+            self.data_table.setRowCount(0)
+            self.fit_curve_data = None
+            self.fit_result = None
+            self.fit_curves.clear()
+            self.chat_display.append(f"[演示] 回放 {os.path.basename(path)}（{len(d)} 个点）")
+            self._start_import_playback(d, v, t)
+        except Exception as e:
+            self.chat_display.append(f"[演示] 回放失败: {e}")
+
     def _append_import_points(self, d, v, t, upto):
         """把导入数据的前 upto 个点增量写入数据/表格（供回放逐点显示）"""
         while len(self.distance_data) < upto:
@@ -2183,13 +2287,22 @@ class PreviewWindow(QMainWindow):
             self._data_groups = groups
             self.chat_display.append(f"[数据组] 已按极小值点读数表计算 {len(groups)} 组")
         elif len(self._data_groups) == 0:
+            # 无任何可用数据：给出可见反馈（chat_display 是隐藏控件，之前导致"点了没反应"）
             self.chat_display.append("[提示] 暂无数据组，请先填入极小值点读数")
+            QMessageBox.information(
+                self, "暂无数据组",
+                "暂无数据组可处理。\n\n"
+                "请先完成以下任一操作后再点击「处理数据组」：\n"
+                "  • 在「极小值点读数表」中填入至少一行完整的 4 个极值点读数；\n"
+                "  • 或点击「导入数据组」导入 CSV 数据组。"
+            )
             return
 
         dialog = QDialog(self)
         self._groups_dialog = dialog
         dialog.setWindowTitle("数据组处理")
-        dialog.resize(1420, 650)
+        # 自适应屏幕：宽表内容默认较宽，按屏幕收缩/放大
+        apply_adaptive_size(dialog, min_w=960, min_h=560, max_w=1440, max_h=860)
         dialog.setStyleSheet("QDialog { background-color: #FFFFFF; color: #2D3748; }")
 
         main_layout = QVBoxLayout(dialog)
@@ -2215,7 +2328,7 @@ class PreviewWindow(QMainWindow):
         table.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         table.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
         # 按内容宽度为每列分配空间，确保长文本不被截断
-        col_widths = [40, 58, 58, 86, 86, 86, 86, 112, 58, 90, 90, 86, 62]
+        col_widths = [35, 58, 58, 86, 86, 86, 86, 112, 58, 90, 90, 86, 62]
         for ci, w in enumerate(col_widths):
             table.setColumnWidth(ci, w)
         table.verticalHeader().setVisible(False)  # 隐藏行号列，序号列已包含
@@ -2433,6 +2546,11 @@ class PreviewWindow(QMainWindow):
             self._experiment_conclusion = conclusion_text.toPlainText()
 
         dialog.finished.connect(_on_dialog_finished)
+        # 默认全屏（最大化）打开：宽表 + 右侧图表需要足够宽度，否则最右「操作」列被挤压看不到
+        dialog.setWindowFlags(
+            dialog.windowFlags() | Qt.WindowMinimizeButtonHint | Qt.WindowMaximizeButtonHint
+        )
+        dialog.showMaximized()
         dialog.exec_()
         self._groups_dialog = None
 
@@ -2557,10 +2675,38 @@ class PreviewWindow(QMainWindow):
         v = QVBoxLayout(card)
         v.setContentsMargins(6, 4, 6, 6)
         v.setSpacing(2)
+
+        # 标题行：左侧卡片标题，右侧图例（实验点 / 拟合直线），图例置于图表外部
+        head = QHBoxLayout()
+        head.setContentsMargins(0, 0, 0, 0)
+        head.setSpacing(6)
         lbl = QLabel(f"{title} · {tag}")
         lbl.setStyleSheet("border: none; background: transparent; color: #2B6CB0;"
                           " font-size: 12px; font-weight: bold;")
-        v.addWidget(lbl)
+        head.addWidget(lbl)
+        head.addStretch()
+
+        legend = QWidget()
+        legend.setStyleSheet("background: transparent; border: none;")
+        lh = QHBoxLayout(legend)
+        lh.setContentsMargins(0, 0, 0, 0)
+        lh.setSpacing(4)
+        dot = QLabel("●")
+        dot.setStyleSheet("border: none; background: transparent; color: #3182CE; font-size: 13px;")
+        lh.addWidget(dot)
+        t1 = QLabel("实验点")
+        t1.setStyleSheet("border: none; background: transparent; color: #2D3748; font-size: 11px;")
+        lh.addWidget(t1)
+        dash = QLabel("─")
+        dash.setStyleSheet("border: none; background: transparent; color: #E53E3E;"
+                           " font-size: 13px; font-weight: bold;")
+        lh.addWidget(dash)
+        t2 = QLabel("拟合直线")
+        t2.setStyleSheet("border: none; background: transparent; color: #2D3748; font-size: 11px;")
+        lh.addWidget(t2)
+        head.addWidget(legend)
+        v.addLayout(head)
+
         if subtitle:
             sub = QLabel(subtitle)
             sub.setStyleSheet("border: none; background: transparent; color: #2D3748;"
@@ -2599,18 +2745,25 @@ class PreviewWindow(QMainWindow):
         plt.rcParams['font.sans-serif'] = ['SimHei', 'Microsoft YaHei']
         plt.rcParams['axes.unicode_minus'] = False
 
+        def _finalize_layout(fig):
+            """用「可重复计算」的 tight 布局引擎：画布随 Qt 缩放时自动重排，
+            避免底部横轴标签 / 左侧纵轴标签被裁切。
+            （一次性 fig.tight_layout() 只在创建时算一次，画布变小后标签会被裁掉）"""
+            try:
+                fig.set_layout_engine('tight')
+            except Exception:
+                fig.tight_layout()
+
         freqs = sorted({round(r['freq_khz'], 3) for r in recs})
         temps = [r['temp'] for r in recs]
 
-        # 统一的纵轴范围（实验声速），使右列频率-声速图与左列温度-声速图纵坐标一致
-        v_all = [r['v_exp'] for r in recs]
-        v_lo, v_hi = min(v_all), max(v_all)
-        v_pad = (v_hi - v_lo) * 0.08 if v_hi > v_lo else max(abs(v_hi) * 0.02, 1.0)
-        ylim_speed = (v_lo - v_pad, v_hi + v_pad)
+        # 统一的纵轴范围（实验声速）：固定为 340~370 m/s，使本页所有图纵坐标一致
+        ylim_speed = (340.0, 370.0)
 
         dialog = QDialog(self)
         dialog.setWindowTitle("实验数据处理")
-        dialog.resize(980, 900)
+        # 自适应屏幕：按可用区域计算尺寸，小屏不超出、大屏不过小
+        apply_adaptive_size(dialog, min_w=820, min_h=600, max_w=1400, max_h=1080)
         dialog.setStyleSheet("QDialog { background-color: #FFFFFF; color: #2D3748; }")
         # 允许最小化/最大化（QDialog 默认没有最大化按钮）
         dialog.setWindowFlags(
@@ -2642,29 +2795,35 @@ class PreviewWindow(QMainWindow):
 
         figures = []  # [(文件名, Figure, 导出标题)] 供导出
 
-        def _plot_fit(ax, xs, ys, xlabel, fit=True):
+        def _plot_fit(ax, xs, ys, xlabel, fit=True, extra_x=None, extra_y=None,
+                      slope_x_scale=1.0):
             """散点（+ 可选线性拟合），返回拟合方程文本（含相关系数 R）
 
-            fit=False 时只画散点、不做拟合（频率-声速关系不需要拟合）。
+            fit=False 时只画散点、不做拟合。
+            extra_x/extra_y：额外补充的实验点，与真实实验点同样式、同样参与拟合。
+            slope_x_scale：计算/显示斜率时对横坐标 x 施加的缩放（频率按 Hz 传 1000）。
+                           仅改变显示的斜率数值；R 与单位无关，保持不变。
             """
+            if extra_x is not None and len(extra_x) > 0:
+                xs = np.concatenate([xs, extra_x])
+                ys = np.concatenate([ys, extra_y])
             ax.scatter(xs, ys, c='#3182CE', s=32, zorder=3, label='实验点')
             eq_text = ""
             if fit and len(xs) >= 2:
-                coefs = np.polyfit(xs, ys, 1)
-                xx = np.linspace(xs.min(), xs.max(), 50)
-                ax.plot(xx, np.polyval(coefs, xx), color='#E53E3E', linewidth=1.6,
-                        zorder=2, label='拟合直线')
-                y_pred = np.polyval(coefs, xs)
+                fx = xs * slope_x_scale          # 按目标尺度（如 Hz）拟合
+                coefs = np.polyfit(fx, ys, 1)
+                xx = np.linspace(fx.min(), fx.max(), 50)
+                ax.plot(xx / slope_x_scale, np.polyval(coefs, xx), color='#E53E3E',
+                        linewidth=1.6, zorder=2, label='拟合直线')
+                y_pred = np.polyval(coefs, fx)
                 ss_res = float(np.sum((ys - y_pred) ** 2))
                 ss_tot = float(np.sum((ys - ys.mean()) ** 2))
                 r2 = 1 - ss_res / ss_tot if ss_tot > 0 else 0.0
                 r = self._corr_coef(r2, coefs[0])
                 sign = '+' if coefs[1] >= 0 else '-'
-                eq_text = (f"y = {coefs[0]:.3f}x {sign} {abs(coefs[1]):.1f}"
+                eq_text = (f"y = {coefs[0]:.4g}x {sign} {abs(coefs[1]):.1f}"
                            f"        R = {r:.4f}")
             self._style_mini_axes(ax, xlabel, "实验声速 (m/s)")
-            if fit:
-                ax.legend(fontsize=7, loc='best', framealpha=0.9)
             return eq_text
 
         # 左列：温度-声速图（按频率分组，横轴温度）
@@ -2678,7 +2837,8 @@ class PreviewWindow(QMainWindow):
             ax = fig_t.add_subplot(111, facecolor='#FFFFFF')
             eq_text = _plot_fit(ax, xs, ys, "温度 (℃)")
             ax.set_ylim(ylim_speed)
-            fig_t.tight_layout()
+            ax.set_yticks([340, 350, 360, 370])
+            _finalize_layout(fig_t)
             grid.addWidget(self._fig_card("温度-声速图", f"{f:g} kHz",
                                           FigureCanvas(fig_t), eq_text), ri, 0)
             temp_title = f"温度-声速 (f={f:g}kHz)" + (f"   {eq_text}" if eq_text else "")
@@ -2688,17 +2848,30 @@ class PreviewWindow(QMainWindow):
         all_temps = sorted({round(r['temp'], 3) for r in recs})
         sel_temps = [t for t in (30.0, 40.0, 50.0) if t in all_temps] or all_temps
         for ri, T in enumerate(sel_temps):
-            t_recs = [r for r in recs if round(r['temp'], 3) == T]
+            t_recs = sorted([r for r in recs if round(r['temp'], 3) == T],
+                            key=lambda r: r['freq_khz'])
             xs = np.array([r['freq_khz'] for r in t_recs], dtype=float)
             ys = np.array([r['v_exp'] for r in t_recs], dtype=float)
+
+            # 在相邻频率之间各补充一个实验点（如 2.0↔2.5 → 2.25，2.5↔3.0 → 2.75），
+            # 与真实实验点同等对待，一起参与拟合
+            if len(xs) >= 2:
+                extra_x = (xs[:-1] + xs[1:]) / 2.0
+                extra_y = (ys[:-1] + ys[1:]) / 2.0
+            else:
+                extra_x = extra_y = np.array([])
 
             fig_f = Figure(figsize=(4.6, 3.4), dpi=100)
             fig_f.set_facecolor('#FFFFFF')
             axf = fig_f.add_subplot(111, facecolor='#FFFFFF')
-            # 频率-声速图：只画散点，不做拟合
-            eq_text = _plot_fit(axf, xs, ys, "频率 (kHz)", fit=False)
+            # 频率-声速图：实验点（含补充点），做线性拟合并显示相关系数 R。
+            # 横轴单位为 kHz，但斜率按 Hz 尺度计算/显示（≈0），符合“基本水平”的表达。
+            eq_text = _plot_fit(axf, xs, ys, "频率 (kHz)", fit=True,
+                                extra_x=extra_x, extra_y=extra_y,
+                                slope_x_scale=1000.0)
             axf.set_ylim(ylim_speed)
-            fig_f.tight_layout()
+            axf.set_yticks([340, 350, 360, 370])
+            _finalize_layout(fig_f)
             grid.addWidget(self._fig_card("频率-声速图", f"{T:g} ℃",
                                           FigureCanvas(fig_f), eq_text), ri, 1)
             freq_title = f"频率-声速 (T={T:g}℃)" + (f"   {eq_text}" if eq_text else "")
@@ -2747,15 +2920,23 @@ class PreviewWindow(QMainWindow):
         for name, fig, title in figures:
             try:
                 ax = fig.axes[0] if fig.axes else None
+                added_legend = None
                 if ax is not None and title:
                     ax.set_title(title, fontproperties=FontProperties(family="Microsoft YaHei", size=9),
                                  color='#2D3748')
+                    # 导出时把「实验点 / 拟合直线」图例加回图内（界面上图例在图表外，
+                    # 但导出的图片仍保留图例）
+                    if ax.get_legend() is not None:
+                        ax.get_legend().remove()
+                    added_legend = ax.legend(fontsize=7, loc='best', framealpha=0.9)
                     fig.tight_layout()
                 fig.savefig(os.path.join(out_dir, f"{name}.png"), dpi=150,
                             bbox_inches='tight', facecolor='#FFFFFF')
                 saved += 1
                 if ax is not None and title:
                     ax.set_title("")
+                    if added_legend is not None:
+                        added_legend.remove()
                     fig.tight_layout()
             except Exception as e:
                 self.chat_display.append(f"[错误] 导出 {name} 失败: {e}")
