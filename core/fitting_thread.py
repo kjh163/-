@@ -5,7 +5,6 @@
 """
 
 import numpy as np
-from scipy import signal
 from typing import Optional, Callable, Tuple, List
 import threading
 
@@ -152,6 +151,7 @@ class FittingThread:
 
                 valley_threshold = valley_voltage + 0.12 * (peak_voltage - valley_voltage)
                 v_distance = max(3, int(fit_period * 0.5 / np.median(np.diff(distance))))
+                from scipy import signal
                 valley_idx, _ = signal.find_peaks(-voltage, height=-valley_threshold, distance=v_distance)
                 v_vals = voltage[valley_idx]
                 v_ok = np.abs(v_vals - volt_mean) < 3 * volt_std
@@ -530,6 +530,7 @@ class FittingThread:
         best_peaks = None
         best_score = -1
 
+        from scipy import signal
         for distance_param in candidate_distances:
             for height_factor in [0.5, 0.0, -0.5, -1.0]:
                 for prominence_factor in [0.5, 0.3]:

@@ -13,7 +13,6 @@
 """
 
 import numpy as np
-from scipy import signal
 import json
 import os
 
@@ -423,6 +422,7 @@ class WaveformModelManager:
         best_peaks = None
         best_score = -1
 
+        from scipy import signal
         for distance_param in candidate_distances:
             for height_factor in [0.5, 0.0, -0.5]:
                 for prominence_factor in [0.5, 0.3]:

@@ -38,8 +38,15 @@ collect/*.png
 *.exe
 
 # ── 本地杂项 ────────────────────────────────────────────
+/local-archive/
+/branch/
 t.py
 models/
 
 # ── 本地 API 密钥（不入库）────────────────────────────
 config/ai_key.txt
+config/deepseek.json
+config/deepseek_key.txt
+config/qwen.json
+config/qwen_key.txt
+data/ai_sessions/

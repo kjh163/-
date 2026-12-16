@@ -3,7 +3,6 @@ from PyQt5.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
 )
 from PyQt5.QtCore import Qt
-from .cnn_fitter import predict_waveform
 
 
 class WaveformModelUI(QWidget):
@@ -107,6 +106,7 @@ class WaveformModelUI(QWidget):
             return
 
         try:
+            from .cnn_fitter import predict_waveform
             r = predict_waveform(freq, temp)
             self._result = r
             self.result_label.setText(

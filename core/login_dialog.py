@@ -22,13 +22,13 @@ except ImportError:
 
 LOGIN_STYLE = """
 QDialog {
-    background-color: #FFFFFF;
+    background-color: #F2F5F9;
 }
 QGroupBox#loginForm {
-    color: #000000;
+    color: #0D1E33;
     font-size: 14px;
     font-weight: bold;
-    border: 1px solid #E5E7EB;
+    border: 1px solid #DCE5F0;
     border-radius: 8px;
     margin-top: 14px;
     padding: 24px 20px 16px 20px;
@@ -38,22 +38,22 @@ QGroupBox#loginForm::title {
     subcontrol-origin: margin;
     left: 16px;
     padding: 0 8px;
-    color: #3182CE;
+    color: #24578F;
 }
 QLineEdit {
     background-color: #FFFFFF;
-    border: 1px solid #E5E7EB;
+    border: 1px solid #DCE5F0;
     border-radius: 6px;
     padding: 10px 14px;
-    color: #000000;
+    color: #0D1E33;
     font-size: 13px;
 }
 QLineEdit:focus {
-    border-color: #3182CE;
+    border-color: #24578F;
     background-color: #FFFFFF;
 }
 QPushButton#loginBtn {
-    background-color: #3182CE;
+    background-color: #24578F;
     color: #FFFFFF;
     border: none;
     border-radius: 6px;
@@ -63,28 +63,28 @@ QPushButton#loginBtn {
     letter-spacing: 5px;
 }
 QPushButton#loginBtn:hover {
-    background-color: #2B6CB0;
+    background-color: #1B487D;
 }
 QPushButton#loginBtn:pressed {
-    background-color: #2B6CB0;
+    background-color: #1B487D;
 }
 QLabel#titleLabel {
-    color: #3182CE;
-    font-size: 26px;
+    color: #172E49;
+    font-size: 28px;
     font-weight: bold;
 }
 QLabel#hintLabel {
-    color: #000000;
-    font-size: 11px;
+    color: #0D1E33;
+    font-size: 13px;
 }
 QLabel#inputLabel {
-    color: #000000;
-    font-size: 12px;
+    color: #0D1E33;
+    font-size: 13px;
     font-weight: bold;
     padding: 0 2px;
 }
 QFrame#dividerLine {
-    background-color: #E5E7EB;
+    background-color: #DCE5F0;
     max-height: 1px;
 }
 """
@@ -127,7 +127,7 @@ class LoginDialog(QDialog):
         title.setObjectName("titleLabel")
         title_layout.addWidget(title)
         subtitle = QLabel("Acoustic Velocity Measurement")
-        subtitle.setStyleSheet("color: #000000; font-size: 11px; letter-spacing: 2px;")
+        subtitle.setStyleSheet("color: #203C58; font-size: 13px; letter-spacing: 1px;")
         title_layout.addWidget(subtitle)
         top_layout.addWidget(title_widget)
 
@@ -138,7 +138,7 @@ class LoginDialog(QDialog):
         form_group.setObjectName("loginForm")
         form_group.setFixedWidth(400)
         form_layout = QVBoxLayout(form_group)
-        form_layout.setContentsMargins(20, 20, 20, 20)
+        form_layout.setContentsMargins(8, 8, 8, 8)
         form_layout.setSpacing(8)
 
         user_label = QLabel("用户名")
@@ -170,16 +170,16 @@ class LoginDialog(QDialog):
         self.remember_check = QCheckBox("记住我")
         self.remember_check.setStyleSheet("""
             QCheckBox {
-                color: #000000; font-size: 11px; spacing: 4px;
+                color: #0D1E33; font-size: 13px; spacing: 4px;
             }
             QCheckBox::indicator {
                 width: 14px; height: 14px;
-                border: 1px solid #E5E7EB;
+                border: 1px solid #DCE5F0;
                 border-radius: 3px;
                 background: #FFFFFF;
             }
             QCheckBox::indicator:checked {
-                background: #3182CE; border-color: #3182CE;
+                background: #24578F; border-color: #24578F;
             }
         """)
         bottom_row.addWidget(self.remember_check)
@@ -189,9 +189,9 @@ class LoginDialog(QDialog):
         register_btn.setStyleSheet("""
             QPushButton {
                 background: transparent; border: none;
-                color: #3182CE; font-size: 11px; text-decoration: underline;
+                color: #24578F; font-size: 13px; text-decoration: underline;
             }
-            QPushButton:hover { color: #2B6CB0; }
+            QPushButton:hover { color: #1B487D; }
         """)
         register_btn.clicked.connect(self._show_register)
         bottom_row.addWidget(register_btn)
@@ -214,14 +214,14 @@ class LoginDialog(QDialog):
         diagram_layout.setSpacing(4)
 
         diag_title = QLabel("实验装置示意图")
-        diag_title.setStyleSheet("color: #3182CE; font-size: 13px; font-weight: bold;")
+        diag_title.setStyleSheet("color: #24578F; font-size: 13px; font-weight: bold;")
         diagram_layout.addWidget(diag_title)
 
         image_frame = QFrame()
         image_frame.setStyleSheet("""
             QFrame {
                 background-color: #FFFFFF;
-                border: 1px solid #E5E7EB;
+                border: 1px solid #DCE5F0;
                 border-radius: 8px;
             }
         """)
@@ -258,7 +258,7 @@ class LoginDialog(QDialog):
                 return
 
         self.device_image.setText("暂无实验装置图")
-        self.device_image.setStyleSheet("color: #000000; font-size: 14px; padding: 40px; border: none;")
+        self.device_image.setStyleSheet("color: #0D1E33; font-size: 14px; padding: 40px; border: none;")
 
     def _fit_device_image(self):
         """把装置图等比缩放到标签可用区域：既完整显示、又不撑大布局"""
@@ -308,34 +308,34 @@ class LoginDialog(QDialog):
         dlg.setStyleSheet("""
             QDialog {
                 background-color: #FFFFFF;
-                color: #000000;
+                color: #0D1E33;
             }
             QLabel {
-                color: #000000;
-                font-size: 12px;
+                color: #0D1E33;
+                font-size: 13px;
                 font-weight: bold;
             }
             QLineEdit {
                 background-color: #FFFFFF;
-                border: 1px solid #E5E7EB;
+                border: 1px solid #DCE5F0;
                 border-radius: 6px;
                 padding: 8px 12px;
-                color: #000000;
+                color: #0D1E33;
                 font-size: 13px;
             }
-            QLineEdit:focus { border-color: #3182CE; }
+            QLineEdit:focus { border-color: #24578F; }
             QPushButton#regBtn {
-                background-color: #3182CE;
+                background-color: #24578F;
                 color: #FFFFFF;
             QPushButton#cancelBtn {
                 background: transparent;
-                border: 1px solid #E5E7EB;
+                border: 1px solid #DCE5F0;
                 border-radius: 6px;
                 padding: 10px 0;
-                color: #000000;
+                color: #0D1E33;
                 font-size: 13px;
             }
-            QPushButton#cancelBtn:hover { border-color: #718096; color: #000000; }
+            QPushButton#cancelBtn:hover { border-color: #718096; color: #0D1E33; }
         """)
 
         layout = QVBoxLayout(dlg)
@@ -343,7 +343,7 @@ class LoginDialog(QDialog):
         layout.setSpacing(12)
 
         title = QLabel("注册新用户")
-        title.setStyleSheet("color: #3182CE; font-size: 18px; font-weight: bold;")
+        title.setStyleSheet("color: #24578F; font-size: 18px; font-weight: bold;")
         title.setAlignment(Qt.AlignCenter)
         layout.addWidget(title)
 

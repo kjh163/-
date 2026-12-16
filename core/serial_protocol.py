@@ -7,7 +7,7 @@ import serial
 import serial.tools.list_ports
 import threading
 import time
-from queue import Queue
+from queue import Empty, Queue
 from typing import Optional, Callable, Tuple
 
 
@@ -94,11 +94,10 @@ class SerialProtocol:
         if self.write_thread and self.write_thread.is_alive():
             self.write_thread.join(timeout=1.0)
 
-        if self.serial_port and self.serial_port.is_open:
-            self.serial_port.close()
-
         self.is_connected = False
         self.buffer.clear()
+        if self.serial_port and self.serial_port.is_open:
+            self.serial_port.close()
 
     def _calculate_checksum(self, data: bytes) -> int:
         """计算校验和: sum(所有参与校验的字节) & 0xFF"""
@@ -178,9 +177,12 @@ class SerialProtocol:
                             self.serial_port.write(frame)
                             if repeat_count > 1:
                                 time.sleep(0.05)
-            except:
-                # 队列为空或超时，继续循环
-                pass
+            except Empty:
+                continue
+            except OSError as error:
+                if self.running and self.on_error:
+                    self.on_error(f"小车串口写入失败: {error}")
+                return
 
     def send_estop(self) -> bool:
         """发送急停命令（3次重复）"""
@@ -227,8 +229,8 @@ class SerialProtocol:
                     break
 
             if header_pos == -1:
-                # 没有找到帧头，丢弃所有数据
-                self.buffer.clear()
+                # 分包可能正好截在 AA 和 55 之间。
+                self.buffer[:] = b'\xAA' if self.buffer[-1] == 0xAA else b''
                 return
 
             # 丢弃帧头之前的数据
@@ -243,8 +245,8 @@ class SerialProtocol:
             frame = bytes(self.buffer[:self.RX_FRAME_LENGTH])
 
             # 检查帧尾（字节8 = 0x0D）
-            if frame[8] != self.FRAME_TAIL:
-                # 帧尾不匹配，丢弃帧头
+            if frame[2] != 0x01 or frame[8] != self.FRAME_TAIL:
+                # 帧类型或帧尾不匹配，丢弃帧头
                 del self.buffer[:2]
                 continue
 

@@ -355,3 +355,53 @@ card_qss = """
 
 lbl_qss = "color: #000000; font-size: 11px; font-weight: 500;"
 val_qss = "color: #3182CE; font-size: 15px; font-weight: bold;"
+
+
+# 仅应用于测量工作区，避免影响报告和助手等独立窗口。
+DASHBOARD_STYLE = """
+QWidget#workspace { background: #F2F5F9; }
+QFrame#masthead { background: #172E49; }
+QFrame#masthead QLabel { color: #FAFCFF; font-size: 18px; font-weight: bold; }
+QFrame#masthead QPushButton {
+    background: #233E5C; border: 1px solid #38536F;
+    color: #FFFFFF; padding: 4px 14px; font-size: 14px;
+}
+QFrame#masthead QPushButton:hover { background: #345474; border-color: #6081A0; }
+QFrame#settings { background: #FFFFFF; border-right: 1px solid #DFE6EF; }
+QFrame#settings QLabel { color: #0F233A; font-size: 14px; }
+QFrame#settings QLabel#section {
+    color: #0B213D; font-size: 16px; font-weight: bold;
+    padding-left: 9px; border-left: 3px solid #3A719F;
+}
+QFrame#settings QLineEdit, QFrame#settings QComboBox, QFrame#settings QDoubleSpinBox,
+QFrame#controls QSpinBox {
+    color: #07192F; background: #F7F9FC; border: 1px solid #DCE4EE;
+    padding: 5px 7px; border-radius: 6px; font-size: 14px;
+}
+QFrame#settings QLineEdit:focus, QFrame#settings QComboBox:focus,
+QFrame#settings QDoubleSpinBox:focus, QFrame#controls QSpinBox:focus {
+    background: white; border-color: #4D80B6;
+}
+QFrame#settings QLineEdit:read-only { background: #EDF2F8; color: #152941; }
+QFrame#panel { background: #FFFFFF; border: 1px solid #DFE6EF; border-radius: 10px; }
+QPushButton {
+    background: white; color: #102943; border: 1px solid #D3DEEA;
+    border-radius: 6px; font-size: 14px; padding: 5px 8px;
+}
+QPushButton:hover { background: #EFF5FD; border-color: #9CB7D6; }
+QPushButton:pressed { background: #E0EAF6; }
+QPushButton#record, QPushButton#start_measure_btn {
+    background: #24578F; border: none; color: white; font-weight: bold;
+}
+QPushButton#record:hover, QPushButton#start_measure_btn:hover { background: #1A4575; }
+QPushButton#estop_btn { background: #BA3946; color: white; border: none; font-weight: bold; }
+QPushButton#estop_btn:hover { background: #A72C39; }
+QPushButton#direction, QPushButton#connect_btn {
+    background: #E8F1FB; color: #123E76; border-color: #CBDFF4; font-weight: bold;
+}
+QPushButton#direction:hover, QPushButton#connect_btn:hover { background: #DDEBFC; }
+QFrame#controls QPushButton { padding: 4px 4px; }
+QPushButton:disabled, QPushButton#start_measure_btn:disabled {
+    background: #E9EEF4; color: #52657C; border: 1px solid #E0E7EF;
+}
+"""
