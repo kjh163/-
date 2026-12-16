@@ -30,7 +30,16 @@ os.environ['OPENBLAS_NUM_THREADS'] = '1'
 
 # jieba 分词缓存重定向到项目目录
 os.environ['JIEBA_CACHE_DIR'] = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data')
-from core.storage import USER_ROOT
+try:
+    from core.storage import USER_ROOT
+except OSError as error:
+    if not getattr(sys, "frozen", False):
+        raise
+    from PyQt5.QtWidgets import QApplication, QMessageBox
+    app = QApplication(sys.argv)
+    QMessageBox.critical(None, "无法保存实验设置",
+                         f"请将完整程序文件夹解压到有写入权限的位置，再打开软件。\n\n{error}")
+    sys.exit(1)
 
 print("[run.py] 环境变量已设置", file=sys.stderr, flush=True)
 
