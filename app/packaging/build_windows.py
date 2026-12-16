@@ -25,9 +25,11 @@ with tempfile.TemporaryDirectory(dir=build) as work:
     source = Path(work) / package
     with tarfile.open(archive) as tar:
         tar.extractall(work, filter="data")
+    # Windows 检出时可能使用 CRLF，官方源码包内始终为 LF。
+    patch = Path(__file__).with_name("windows-temp.patch").read_bytes().replace(b"\r\n", b"\n")
     subprocess.run(
-        ["git", "apply", "--directory=" + source.relative_to(root).as_posix(),
-         "app/packaging/windows-temp.patch"], cwd=root, check=True,
+        ["git", "apply", "--directory=" + source.relative_to(root).as_posix(), "-"],
+        cwd=root, input=patch, check=True,
     )
     subprocess.run(
         [sys.executable, "waf", "configure", "--no-tests", "install_releasew"],
