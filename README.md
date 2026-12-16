@@ -4,34 +4,29 @@
 
 ![声速测量工作区，显示实测波形和两张极值读数表](docs/assets/measurement-workspace.png)
 
-## 环境要求
+## Windows 64 位单文件版
 
-- Python 3.10+
-- PyTorch（可选，启用条件 CNN 波形拟合）
-- 依赖见 `requirements.txt`
+把 **声速测量实验.exe** 保存到自己可以写入的文件夹，双击打开。首次启动请等几秒。登录页可注册自己的账号，详见[使用说明](app/packaging/使用说明.txt)。
 
-```bash
-pip install -r requirements.txt
-```
+- **发给别人只需传这一个 EXE**。不需要安装 Python，也不用携带源码、模型或其他文件夹。运行期间会临时解包，正常退出后自动清理。请预留约 300 MB 可用空间。
+- 账户、设置和助手会话默认保存在 `%LOCALAPPDATA%\声速测量实验`。该位置不可写时使用程序旁的「本机数据」。从旧版升级时，若原程序旁有「本机数据」，请关闭旧版并把这个文件夹和新版 EXE 放在一起。不要转发这个文件夹。
+- 实验记录默认存入 Windows「文档」下的「声速测量实验」。若无法写入，改用本机数据目录下的「实验记录」。将鼠标停在「记录整组数据」上可查看实际路径。
+- 单文件版支持采集、常规波形分析、极值读数、Excel、报告和助手。在线对话需要自行配置密钥。可选的 PyTorch 模型和旧版知识库仅供源码使用。
 
-## Windows 免安装版
+## 从源码启动和打包
 
-解压完整的「声速测量实验-Windows-x64.zip」，双击「声速测量实验.exe」即可使用。保留同目录下的 `_internal` 文件夹。详见[使用说明](packaging/使用说明.txt)。
-
-- 实验记录保存在 Windows「文档」中的「声速测量实验」目录。本机设置和会话日志存入 `%LOCALAPPDATA%\声速测量实验`。若该目录不可写，将使用程序旁的「本机数据」文件夹。若「文档」不可写，记录将存入本机数据目录下的「实验记录」。分享时请使用原始压缩包，避免泄露本机数据。
-- 发行版包含常规波形分析、极值读数、Excel、报告和可选的在线对话。未打包 PyTorch 模型及旧版 RAG 组件。
-- 需自行构建时，在已安装项目依赖及 PyInstaller 的 Windows 电脑上，从项目根目录执行以下命令。
+从项目根目录运行以下命令。使用 Python 3.10 及以上版本，完整依赖见 [app/requirements.txt](app/requirements.txt)。
 
 ```powershell
-python -m PyInstaller packaging/声速测量上位机.spec
-Copy-Item -LiteralPath packaging/使用说明.txt -Destination dist/声速测量实验/
-Compress-Archive -LiteralPath dist/声速测量实验 -DestinationPath dist/声速测量实验-Windows-x64.zip
+python -m pip install -r app/requirements.txt
+python run.py
 ```
 
-## 从源码启动
+在 Windows 上构建独立版时，先关闭正在运行的同名程序。以下命令会在项目根目录生成 `声速测量实验.exe`。
 
-```bash
-python run.py
+```powershell
+python -m pip install pyinstaller
+python -m PyInstaller --distpath . app/packaging/声速测量上位机.spec
 ```
 
 ### 连接设备
@@ -52,12 +47,23 @@ python run.py
 
 ## 项目结构
 
-```
+```text
 项目根目录/
-├── run.py                    # 入口：登录 → 主窗口
+├── 声速测量实验.exe           # 本地生成，单独分发
+├── 本机数据/                 # 系统目录不可写时生成，仅限本机
+├── run.py                    # 兼容原来的源码启动命令
+├── README.md
+├── docs/                     # 使用资料、标准数据图像与开发文档
+└── app/                      # 源码、资源、依赖和测试
+```
+
+以下源码路径和模块命令均相对于 `app/` 目录。开发和测试时可先执行 `cd app`。
+
+```text
+app/
+├── run.py                    # 登录和主窗口
 ├── requirements.txt          # Python 依赖
-├── README.md                 # 本文件
-│
+├── packaging/                # 打包配置、图标与使用说明
 ├── core/                     # 核心模块
 │   ├── main_window.py        # 主窗口 UI（串口/波形图/控制面板/AI助手入口）
 │   ├── measurements.py       # 波形读取、极值检测与数据组计算
@@ -146,12 +152,6 @@ python run.py
 ├── test_data/                # 【测试数据】
 │   ├── test.jsonl            # RAG 文档处理测试数据
 │   └── fit_accuracy_v2.json  # 拟合精度基准结果
-│
-├── docs/                     # 【文档】
-│   ├── README_AI_DEEPSEEK.md # AI 接入说明与论文素材
-│   └── superpowers/          # 开发计划与设计文档
-│       ├── plans/            # 实施计划
-│       └── specs/            # 设计规范
 │
 ├── login_assets/             # 【登录界面素材】（图片资源）
 └── models/                   # 【模型存储】（预留）
