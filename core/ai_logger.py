@@ -18,7 +18,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
+from .storage import USER_ROOT as PROJECT_ROOT
 DEFAULT_DIR = PROJECT_ROOT / "data" / "ai_sessions"
 
 

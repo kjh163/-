@@ -30,7 +30,7 @@ DEFAULT_TEMPERATURE = 0.35
 DEFAULT_MAX_TOKENS = 1400
 DEFAULT_TIMEOUT = 60.0
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
+from .storage import USER_ROOT as PROJECT_ROOT
 CONFIG_PATH = PROJECT_ROOT / "config" / "deepseek.json"
 LEGACY_KEY_PATH = PROJECT_ROOT / "config" / "deepseek_key.txt"
 
@@ -173,19 +173,10 @@ class DeepSeekClient:
     def __init__(self, config: DeepSeekConfig):
         self.config = config
         self._cancel = threading.Event()
-        self._response: Optional[Any] = None
-        self._lock = threading.Lock()
 
     # ── 生命周期 ────────────────────────────────────────────────
     def cancel(self) -> None:
         self._cancel.set()
-        with self._lock:
-            resp = self._response
-        if resp is not None:
-            try:
-                resp.close()
-            except Exception:
-                pass
 
     def _reset_cancel(self) -> None:
         self._cancel.clear()
@@ -257,6 +248,7 @@ class DeepSeekClient:
         *,
         temperature: Optional[float] = None,
         max_tokens: Optional[int] = None,
+        on_delta=None,
     ) -> Tuple[str, Dict[str, Any]]:
         """返回 (文本, 元信息)。失败抛 DeepSeekError。"""
         if not self.config.api_key:
@@ -266,7 +258,7 @@ class DeepSeekClient:
 
         self._reset_cancel()
         payload = self._payload(
-            messages, temperature=temperature, max_tokens=max_tokens, stream=False
+            messages, temperature=temperature, max_tokens=max_tokens, stream=on_delta is not None
         )
         data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         req = urllib.request.Request(
@@ -284,11 +276,13 @@ class DeepSeekClient:
         started = time.time()
         try:
             with urllib.request.urlopen(req, timeout=self.config.timeout) as resp:
-                with self._lock:
-                    self._response = resp
+                if on_delta and resp.headers.get_content_type() == "text/event-stream":
+                    return self._read_stream(resp, started, on_delta)
                 raw = resp.read()
         except urllib.error.HTTPError as exc:
             raise self._http_error(exc) from exc
+        except DeepSeekError:
+            raise
         except (socket.timeout, TimeoutError) as exc:
             raise DeepSeekError(
                 f"请求超时（{self.config.timeout:.0f}s）。网络不稳定或模型响应较慢。"
@@ -302,9 +296,6 @@ class DeepSeekClient:
             if self._cancel.is_set():
                 raise DeepSeekCancelled("请求已取消。") from exc
             raise DeepSeekError(f"调用 DeepSeek 失败：{exc}") from exc
-        finally:
-            with self._lock:
-                self._response = None
 
         if self._cancel.is_set():
             raise DeepSeekCancelled("请求已取消。")
@@ -343,6 +334,40 @@ class DeepSeekClient:
             "request_id": result.get("id", ""),
         }
         return content, meta
+
+    def _read_stream(self, response, started, on_delta):
+        parts = []
+        meta = {"model": self.config.model, "usage": {}}
+        complete = False
+        for line in response:
+            if self._cancel.is_set():
+                raise DeepSeekCancelled("请求已取消。")
+            if not line.startswith(b"data:"):
+                continue
+            data = line[5:].strip()
+            if data == b"[DONE]":
+                complete = True
+                break
+            if not data:
+                continue
+            event = json.loads(data)
+            if event.get("error"):
+                raise DeepSeekError("生成中断，请检查服务状态后重试。")
+            if event.get("usage"):
+                meta["usage"] = event["usage"]
+            if not event.get("choices"):
+                continue
+            choice = event["choices"][0]
+            delta = (choice.get("delta") or {}).get("content")
+            if delta:
+                parts.append(delta)
+                on_delta(delta)
+            if choice.get("finish_reason") == "length":
+                raise DeepSeekError("回复过长，建议缩小提问范围。")
+        if not complete or not parts:
+            raise DeepSeekError("未收到完整回复，请重试。")
+        meta["latency_ms"] = int((time.time() - started) * 1000)
+        return "".join(parts).strip(), meta
 
     def test_connection(self) -> Tuple[str, Dict[str, Any]]:
         """最小化连通性测试，不进入正式对话。"""

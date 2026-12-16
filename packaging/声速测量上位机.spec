@@ -1,44 +1,26 @@
 # -*- mode: python ; coding: utf-8 -*-
+from pathlib import Path
 
-
+root = Path(SPECPATH).parent
+icon = root / 'packaging' / 'acoustic.ico'
+app_name = '声速测量实验'
 a = Analysis(
-    ['run.py'],
-    pathex=[],
-    binaries=[],
-    datas=[('config', 'config'), ('login_assets', 'login_assets'), ('data', 'data'), ('collect', 'collect')],
-    hiddenimports=['matplotlib.backends.backend_qtagg', 'sklearn', 'sklearn.ensemble'],
-    hookspath=[],
-    hooksconfig={},
-    runtime_hooks=[],
-    excludes=[],
-    noarchive=False,
-    optimize=0,
+    [str(root / 'run.py')],
+    pathex=[str(root)],
+    datas=[
+        (str(root / 'standards.json'), '.'),
+        (str(root / 'login_assets' / '实验装置.png'), 'login_assets'),
+        (str(root / 'config' / 'wave_template_*.json'), 'config'),
+        (str(icon), 'packaging'),
+    ],
+    hooksconfig={'matplotlib': {'backends': ['Qt5Agg']}},
+    excludes=[
+        'torch', 'tensorflow', 'onnxruntime', 'sklearn', 'pandas', 'IPython', 'notebook',
+        'PyQt6', 'PySide6', 'PySide2', 'tkinter', 'pytest', 'sphinx', 'numba', 'h5py',
+        'waveform_model.cnn_fitter', 'waveform_model.conditional_cnn',
+    ],
 )
 pyz = PYZ(a.pure)
-
-exe = EXE(
-    pyz,
-    a.scripts,
-    [],
-    exclude_binaries=True,
-    name='声速测量上位机',
-    debug=False,
-    bootloader_ignore_signals=False,
-    strip=False,
-    upx=True,
-    console=False,
-    disable_windowed_traceback=False,
-    argv_emulation=False,
-    target_arch=None,
-    codesign_identity=None,
-    entitlements_file=None,
-)
-coll = COLLECT(
-    exe,
-    a.binaries,
-    a.datas,
-    strip=False,
-    upx=True,
-    upx_exclude=[],
-    name='声速测量上位机',
-)
+exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name=app_name,
+          icon=str(icon), console=False, upx=False)
+coll = COLLECT(exe, a.binaries, a.datas, upx=False, name=app_name)

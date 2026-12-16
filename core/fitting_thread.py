@@ -60,7 +60,8 @@ class FittingThread:
 
                 # 加载修正值并调整距离
                 import json as _json, os as _os
-                _cfg = _os.path.join(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))), "config", "app.json")
+                from core.storage import USER_ROOT
+                _cfg = USER_ROOT / "config" / "app.json"
                 _corr = 0.00857
                 try:
                     with open(_cfg) as _f:

@@ -30,12 +30,7 @@ os.environ['OPENBLAS_NUM_THREADS'] = '1'
 
 # jieba 分词缓存重定向到项目目录
 os.environ['JIEBA_CACHE_DIR'] = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data')
-# Python 临时文件重定向到 D 盘（避免 C 盘堆积）
-_D3_TEMP = r'D:\Temp'
-os.makedirs(_D3_TEMP, exist_ok=True)
-os.environ['TMPDIR'] = _D3_TEMP
-os.environ['TEMP'] = _D3_TEMP
-os.environ['TMP'] = _D3_TEMP
+from core.storage import USER_ROOT
 
 print("[run.py] 环境变量已设置", file=sys.stderr, flush=True)
 
@@ -48,7 +43,7 @@ _args = parser.parse_args()
 if _args.correction is not None:
     try:
         _corr_val = float(_args.correction)
-        _config_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config")
+        _config_dir = USER_ROOT / "config"
         os.makedirs(_config_dir, exist_ok=True)
         _config_path = os.path.join(_config_dir, "app.json")
         with open(_config_path, 'w', encoding='utf-8') as _f:
@@ -60,7 +55,7 @@ if _args.correction is not None:
 
 from PyQt5.QtWidgets import QApplication
 from PyQt5.QtCore import Qt
-from PyQt5.QtGui import QFont
+from PyQt5.QtGui import QFont, QIcon
 from core.login_dialog import LoginDialog
 from core.user_manager import UserManager
 from core.theme import THEME
@@ -72,36 +67,20 @@ if __name__ == "__main__":
     app = QApplication(sys.argv)
     app.setFont(QFont("Microsoft YaHei", 11))
     app.setStyleSheet(THEME)
+    app.setWindowIcon(QIcon(os.path.join(os.path.dirname(__file__), "packaging", "acoustic.ico")))
 
     while True:
-        # 检查自动登录
-        user_mgr = UserManager()
-        auto_user = user_mgr.get_auto_login()
-        skip_login = auto_user is not None
-
-        if skip_login:
-            print(f"[run.py] 自动登录: {auto_user['username']}", file=sys.stderr, flush=True)
-            from core.main_window import PreviewWindow
-            window = PreviewWindow()
-            window.showMaximized()
-            app.exec_()
-            # 窗口关闭后检查是否是登出（auto_login 被清除）
-            if not UserManager().get_auto_login():
-                continue  # 重新显示登录界面
-            break
-        else:
-            # 显示登录界面
+        if not UserManager().get_auto_login():
             login = LoginDialog()
-            if login.exec_() == LoginDialog.Accepted:
-                from core.main_window import PreviewWindow
-                window = PreviewWindow()
-                window.showMaximized()
-                app.exec_()
-                # 窗口关闭后检查是否是登出
-                if not UserManager().get_auto_login():
-                    continue  # 重新显示登录界面
+            if login.exec_() != LoginDialog.Accepted:
                 break
-            else:
-                break
+
+        from core.main_window import PreviewWindow
+        window = PreviewWindow()
+        window.showMaximized()
+        app.exec_()
+        if not window.logout_requested:
+            break
+        window.deleteLater()
 
     sys.exit(0)

@@ -14,7 +14,21 @@
 pip install -r requirements.txt
 ```
 
-## 快速启动
+## Windows 免安装版
+
+解压完整的「声速测量实验-Windows-x64.zip」，双击「声速测量实验.exe」即可使用。保留同目录下的 `_internal` 文件夹。详见[使用说明](packaging/使用说明.txt)。
+
+- 实验记录保存在 Windows「文档」中的「声速测量实验」目录。本机设置和会话日志存入 `%LOCALAPPDATA%\声速测量实验`。
+- 发行版包含常规波形分析、极值读数、Excel、报告和可选的在线对话。未打包 PyTorch 模型及旧版 RAG 组件。
+- 需自行构建时，在已安装项目依赖及 PyInstaller 的 Windows 电脑上，从项目根目录执行以下命令。
+
+```powershell
+python -m PyInstaller packaging/声速测量上位机.spec
+Copy-Item -LiteralPath packaging/使用说明.txt -Destination dist/声速测量实验/
+Compress-Archive -LiteralPath dist/声速测量实验 -DestinationPath dist/声速测量实验-Windows-x64.zip
+```
+
+## 从源码启动
 
 ```bash
 python run.py
@@ -153,12 +167,15 @@ python run.py
 - 支持任意频率插值（1.5~2.5kHz 范围内线性插值已知模板）
 - 温度通过声速公式 `v = 331.3 + 0.606×T` 影响周期
 
-### 2. DeepSeek AI 实验助手
+### 2. AI 实验助手
 
 - 顶栏「AI 实验助手」按钮打开独立对话框，不阻塞主界面启动
 - 基于 DeepSeek `deepseek-v4.1-flash`（OpenAI 兼容接口），只需配置 API Key
-- 首次打开且没有 Key 时弹窗引导输入；可勾选“不再提示”，之后在「AI 设置」中填写
-- 自动注入实验快照：串口/信号源状态、温度、频率、幅值、方向/速度/位置、曲线抽样、拟合波长与声速、最近数据组
+- 左侧实时显示目标温度、实测温度、频率、采样点和极值数。「核对读数」直接根据两张表逐行计算，无需联网或密钥。
+- 通过「连接 AI」或「AI 设置」配置服务。常用问题先填入输入框，发送时附上实验摘要和读数。支持流式回复、停止、重试和复制结果。
+- 设备计划独立显示，必须先确认。未包含停止动作的测量计划会被拦截，温度和频率需要手动下发。
+
+![实验助手本地核对读数](docs/assets/assistant.png)
 - 自然语言分析：波形质量、误差来源、下一步操作、实验小结
 - 生成 `[PLAN_JSON]` 控制计划，白名单动作 + 人工确认 + 失败自动急停；AI 不直接拼接十六进制帧
 - 可选“执行计划”，按步骤调用主窗口 `ai_*` 适配方法；无串口时拒绝开始测量

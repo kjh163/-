@@ -107,6 +107,11 @@ class PlanTests(unittest.TestCase):
         self.assertIsNone(clean)
         self.assertTrue(any("超出范围" in e for e in errors))
 
+    def test_missing_stop(self):
+        plan, errors = validate_plan({"steps": [{"action": "start_measurement"}]})
+        self.assertIsNone(plan)
+        self.assertIn("停止", errors[0])
+
     def test_reject_unknown_action(self):
         clean, errors = validate_plan({
             "plan_name": "bad",
@@ -174,6 +179,14 @@ class _DeepSeekHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         length = int(self.headers.get("Content-Length", 0))
         self.rfile.read(length)
+        if self.mode == "stream":
+            chunks = [{"choices": [{"delta": {"content": text}}]} for text in ["测量", "完成"]]
+            body = "".join(f"data: {json.dumps(event)}\n\n" for event in chunks)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.end_headers()
+            self.wfile.write((body + "data: [DONE]\n\n").encode())
+            return
         if self.mode == "401":
             body = json.dumps({"error": {"message": "invalid api key"}}).encode()
             self.send_response(401)
@@ -212,6 +225,14 @@ class DeepSeekClientTests(unittest.TestCase):
         self.assertIn("实验正常", text)
         self.assertEqual(meta["usage"]["total_tokens"], 12)
 
+    def test_stream(self):
+        _DeepSeekHandler.mode = "stream"
+        cfg = DeepSeekConfig(api_key="sk-test", base_url=self.base)
+        parts = []
+        text, _ = DeepSeekClient(cfg).chat([{"role": "user", "content": "hi"}], on_delta=parts.append)
+        self.assertEqual(text, "测量完成")
+        self.assertEqual(parts, ["测量", "完成"])
+
     def test_chat_401(self):
         _DeepSeekHandler.mode = "401"
         cfg = DeepSeekConfig(api_key="sk-bad", base_url=self.base, model="deepseek-chat")
@@ -232,6 +253,51 @@ class GuiSmokeTests(unittest.TestCase):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         from PyQt5.QtWidgets import QApplication
         cls.app = QApplication.instance() or QApplication([])
+
+    def test_stream_cancel_retry_and_plan_rendering(self):
+        from core.ai_assistant import AIAssistantDialog
+        from PyQt5.QtTest import QTest
+        from unittest.mock import patch
+        gate = threading.Event()
+        answer = '建议降低速度。\\n[PLAN_JSON]{"steps":[{"action":"set_speed","params":{"speed":60}}]}'
+
+        def respond(messages, on_delta):
+            on_delta("正在整理")
+            gate.wait(2)
+            return answer, {}
+
+        with patch("core.ai_assistant.AISessionLogger", side_effect=OSError), \
+                patch.object(DeepSeekConfig, "load", return_value=DeepSeekConfig(api_key="unused")), \
+                patch.object(DeepSeekClient, "chat", side_effect=respond):
+            dlg = AIAssistantDialog(_FakeMain())
+            self.addCleanup(dlg.close)
+            dlg.show()
+            dlg.shortcuts[0].click()
+            self.assertFalse(dlg._busy)
+            dlg.send_btn.click()
+            QTest.qWait(160)
+            self.assertIn("正在整理", dlg.chat_view.toPlainText())
+            dlg.send_btn.click()
+            self.assertFalse(dlg._busy)
+            self.assertFalse(dlg._history)
+            self.assertTrue(dlg.input.toPlainText())
+            gate.set()
+            with patch.object(DeepSeekClient, "chat", side_effect=DeepSeekError("模拟断网")):
+                dlg.send_btn.click()
+                QTest.qWait(160)
+                self.assertTrue(dlg.retry_btn.isVisible())
+                self.assertFalse(dlg._history)
+            dlg.input.setPlainText("下一条草稿")
+            dlg.retry_btn.click()
+            QTest.qWait(160)
+            self.assertEqual(dlg.input.toPlainText(), "下一条草稿")
+            self.assertNotIn("PLAN_JSON", dlg.chat_view.toPlainText())
+            self.assertTrue(dlg.plan_box.isVisible())
+            self.assertEqual(dlg.plan_table.rowCount(), 1)
+            self.assertEqual(len(dlg._history), 2)
+            dlg.new_btn.click()
+            self.assertFalse(dlg.plan_box.isVisible())
+            self.assertFalse(dlg._history)
 
     def test_assistant_window_plan_card(self):
         from core.ai_assistant import AIAssistantDialog

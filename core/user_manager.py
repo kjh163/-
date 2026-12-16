@@ -13,7 +13,8 @@ class UserManager:
 
     def __init__(self, config_dir: str = None):
         if config_dir is None:
-            config_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "config")
+            from core.storage import USER_ROOT
+            config_dir = USER_ROOT / "config"
         os.makedirs(config_dir, exist_ok=True)
 
         self._users_path = os.path.join(config_dir, "users.json")

@@ -73,17 +73,26 @@ def build_context(main: Any) -> Dict[str, Any]:
     except Exception:
         position_mm = _round(_get(main, "_last_distance_cm", 0.0) * 10.0, 1)
 
-    xs = list(_get(main, "distance_data", []) or [])
-    ys = list(_get(main, "voice_data", []) or [])
+    xs = _get(main, "distance_data", [])
+    ys = _get(main, "voice_data", [])
     n = min(len(xs), len(ys))
-    xs, ys = xs[:n], ys[:n]
-    stride = max(1, n // 24) if n else 1
+    origin = _get(main, "_waveform_origin")
+    if origin is None:
+        origin = _get(main, "_cached_init_reading", 0.0)
+    indices = range(n) if n <= 24 else [round(i * (n - 1) / 23) for i in range(24)]
     curve = [
-        {"x_mm": _round(xs[i], 2), "db": _round(ys[i], 2)}
-        for i in range(0, n, stride)
+        {"x_mm": _round(xs[i] * 10 + origin, 2), "db": _round(ys[i], 2)}
+        for i in indices
     ]
-    if n and (not curve or curve[-1].get("x_mm") != _round(xs[-1], 2)):
-        curve.append({"x_mm": _round(xs[-1], 2), "db": _round(ys[-1], 2)})
+    _, highs = _get(main, "_extrema", ([], []))
+    max_points = [_round(x * 10 + origin, 1) for x, _ in highs[:4]]
+    rows = []
+    if hasattr(main, "reading_tables"):
+        for row in range(1, 7):
+            minima, maxima = [main._readings(table, row) for table in main.reading_tables]
+            if any(v is not None for v in minima + maxima):
+                temp, freq = main._row_conditions(row)
+                rows.append(dict(row=row, temp_c=temp, freq_khz=freq, min_mm=minima, max_mm=maxima))
 
     fit_result = _get(main, "fit_result") or {}
     if not isinstance(fit_result, dict):
@@ -141,6 +150,9 @@ def build_context(main: Any) -> Dict[str, Any]:
         "point_count": n,
         "curve_sample": curve,
         "min_points_mm": min_points,
+        "max_points_mm": max_points,
+        "reading_rows": rows,
+        "replaying": bool(_get(main, "_playback")),
         "fit": {
             "available": bool(fit_result),
             "source": str(fit_result.get("source", "") or ""),
@@ -163,10 +175,8 @@ def format_context(context: Dict[str, Any]) -> str:
     fit = context.get("fit") or {}
     curve = context.get("curve_sample") or []
     curve_text = "、".join(
-        f"({p.get('x_mm')}mm,{p.get('db')}dB)" for p in curve[:12]
+        f"({p.get('x_mm')}mm,{p.get('db')}dB)" for p in curve
     )
-    if len(curve) > 12:
-        curve_text += " …"
 
     lines = [
         "【实验快照】",
@@ -186,6 +196,8 @@ def format_context(context: Dict[str, Any]) -> str:
         f"理论 {fit.get('v_theory_mps')} m/s；相对误差 {fit.get('error_pct')}%；"
         f"极大/极小 {fit.get('max_db')}/{fit.get('min_db')} dB；来源 {fit.get('source') or '—'}",
     ]
+    lines.append(f"本次波形极小值位置 (mm)：{context.get('min_points_mm') or '暂无'}，"
+                 f"极大值位置 (mm)：{context.get('max_points_mm') or '暂无'}")
     groups = context.get("data_groups") or []
     if groups:
         lines.append("最近数据组：")
@@ -198,8 +210,9 @@ def format_context(context: Dict[str, Any]) -> str:
     else:
         lines.append("最近数据组：无")
 
-    lines.append("原始快照 JSON：")
-    lines.append(json.dumps(context, ensure_ascii=False, separators=(",", ":")))
+    if context.get("reading_rows"):
+        lines.append("读数表（单位 mm，含手工修改）")
+        lines.append(json.dumps(context["reading_rows"], ensure_ascii=False, separators=(",", ":")))
     return "\n".join(lines)
 
 

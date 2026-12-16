@@ -26,13 +26,14 @@ from .fitting_thread import FittingThread
 from .measurements import detect_extrema, make_group, read_groups, read_waveform
 from .serial_protocol import SerialProtocol
 from .device_serial import DeviceLink
+from .storage import USER_ROOT, DATA_DIR
 from waveform_model.manager import WaveformModelManager
 from waveform_model.ui import WaveformModelUI
 from .theme import THEME, DASHBOARD_STYLE
 from .ui_utils import apply_adaptive_size, adaptive_size
 
 # 导入数据后动态播放时长(ms)：在此时长内逐个点显示；设为 0 则关闭，直接全部显示（临时功能）
-IMPORT_PLAYBACK_MS = 12000
+IMPORT_PLAYBACK_MS = 4800
 
 
 class PreviewWindow(QMainWindow):
@@ -66,6 +67,7 @@ class PreviewWindow(QMainWindow):
         self._ports = []
         self._cart_confirmed = False
         self._closing = False
+        self.logout_requested = False
 
         # 连接信号
         self.fit_complete.connect(self._handle_fit_complete)
@@ -122,8 +124,9 @@ class PreviewWindow(QMainWindow):
 
         # 实时图表更新定时器
         self._chart_update_timer = QTimer(self)
-        self._chart_update_timer.timeout.connect(self._draw_chart)
-        self._chart_update_interval = 100  # 100ms 更新一次
+        self._chart_update_timer.timeout.connect(self._draw_if_changed)
+        self._chart_update_interval = 50
+        self._last_draw_count = 0
 
         # 每 2 秒刷新三个设备的串口列表
         self._port_refresh_timer = QTimer(self)
@@ -260,12 +263,10 @@ class PreviewWindow(QMainWindow):
         self.waveform_model_manager = WaveformModelManager()
         self.waveform_model_ui = WaveformModelUI(self.waveform_model_manager)
 
-        # 后台数据面板（realtime_cards / data_table 仍被代码引用，但不加入主布局）
         self._realtime_panel = self._create_realtime_panel()
-        self._data_panel = self._create_data_panel()
 
         # 配置文件路径
-        self._config_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "config", "app.json")
+        self._config_path = str(USER_ROOT / "config" / "app.json")
 
         # 初始化串口（必须在 UI 创建之后）
         self._init_serial()
@@ -419,7 +420,7 @@ class PreviewWindow(QMainWindow):
         self.record_group_btn = QPushButton("记录整组数据")
         self.record_group_btn.setMinimumHeight(32)
         self.record_group_btn.setObjectName("record")
-        self.record_group_btn.setToolTip("保存两表的平均读数，使用四个极小值位置计算波长和声速")
+        self.record_group_btn.setToolTip(f"按极小值间距计算波长和声速，平均读数保存到 {DATA_DIR / 'experiment_data.xlsx'}")
         self.record_group_btn.clicked.connect(self._on_record_group_clicked)
 
         self.import_groups_btn = QPushButton("导入数据组")
@@ -611,10 +612,12 @@ class PreviewWindow(QMainWindow):
         # 隐藏日志控件（_log 方法仍需要）
         self.log_text = QTextEdit()
         self.log_text.setReadOnly(True)
+        self.log_text.document().setMaximumBlockCount(500)
 
         # 隐藏消息控件（原 AI 面板聊天区，保留以承载系统/操作日志）
         self.chat_display = QTextEdit()
         self.chat_display.setReadOnly(True)
+        self.chat_display.document().setMaximumBlockCount(500)
 
         return widget
 
@@ -659,7 +662,6 @@ class PreviewWindow(QMainWindow):
             if self._ai_dialog is None:
                 from .ai_assistant import AIAssistantDialog
                 self._ai_dialog = AIAssistantDialog(self)
-            self._ai_dialog.maybe_prompt_api_key()
             self._ai_dialog.refresh_context()
             self._ai_dialog.show()
             self._ai_dialog.raise_()
@@ -700,6 +702,8 @@ class PreviewWindow(QMainWindow):
         if self.is_measuring:
             raise RuntimeError("测量已在进行中。")
         self._start_measurement()
+        if not self.is_measuring:
+            raise RuntimeError(self.reading_status.text())
 
     def ai_stop_measurement(self):
         if self.is_measuring:
@@ -770,57 +774,6 @@ class PreviewWindow(QMainWindow):
             grid.addWidget(self.sig_amp_input, 2, 1)
             grid.addWidget(QLabel("手动记录"), 2, 2, Qt.AlignCenter)
         return widget
-
-    def _create_data_panel(self) -> QWidget:
-        """数据表格 + 模型预测"""
-        widget = QWidget()
-        layout = QVBoxLayout(widget)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(6)
-
-        # ── 数据表格 ──
-        data_group = QGroupBox("采集数据")
-        data_layout = QVBoxLayout(data_group)
-        data_layout.setContentsMargins(6, 6, 6, 4)
-        data_layout.setSpacing(4)
-
-        self.data_table = QTableWidget()
-        self.data_table.setColumnCount(4)
-        self.data_table.setHorizontalHeaderLabels(["序列", "距离(cm)", "声压(dB)", "时间戳"])
-        self.data_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
-        self.data_table.verticalHeader().setVisible(False)
-        self.data_table.setMinimumHeight(100)
-        data_layout.addWidget(self.data_table)
-
-        data_layout.addSpacing(6)
-
-        # 按钮行：均匀铺满
-        btn_row = QHBoxLayout()
-        btn_row.setSpacing(6)
-
-        export_btn = QPushButton("导出CSV")
-        export_btn.setFixedHeight(22)
-        export_btn.clicked.connect(self._export_csv)
-        btn_row.addWidget(export_btn)
-        btn_row.addStretch()
-
-        import_btn = QPushButton("导入CSV")
-        import_btn.setFixedHeight(22)
-        import_btn.clicked.connect(self._import_csv)
-        btn_row.addWidget(import_btn)
-        btn_row.addStretch()
-
-        clear_btn = QPushButton("清空波形图")
-        clear_btn.setFixedHeight(22)
-        clear_btn.clicked.connect(self._clear_data)
-        btn_row.addWidget(clear_btn)
-
-        data_layout.addLayout(btn_row)
-
-        layout.addWidget(data_group, stretch=3)
-
-        return widget
-
 
     # ═══ 串口通信方法 ═══
 
@@ -1198,16 +1151,6 @@ class PreviewWindow(QMainWindow):
             self.distance_data.append(cumulative_cm)
             self.voice_data.append(voice_db)
             self.time_data.append(time_s)
-            self._log(f"[RX] 数据 | 距离={cumulative_cm:.2f}cm, 声压={voice_db:.2f}dB, 时间={time_s:.2f}s")
-
-            # 更新表格
-            row = self.data_table.rowCount()
-            self.data_table.insertRow(row)
-            self.data_table.setItem(row, 0, QTableWidgetItem(str(row + 1)))
-            self.data_table.setItem(row, 1, QTableWidgetItem(f"{cumulative_cm:.2f}"))
-            self.data_table.setItem(row, 2, QTableWidgetItem(f"{voice_db:.2f}"))
-            self.data_table.setItem(row, 3, QTableWidgetItem(f"{time_s:.2f}"))
-            self.data_table.scrollToBottom()
 
             # 更新实时数据卡片
             self.realtime_cards["距离"].setText(f"{cumulative_cm:.2f} cm")
@@ -1364,6 +1307,9 @@ class PreviewWindow(QMainWindow):
     def closeEvent(self, event):
         """窗口关闭事件"""
         self._closing = True
+        if self._ai_dialog is not None:
+            self._ai_dialog.close()
+            self._ai_dialog.deleteLater()
         self._port_refresh_timer.stop()
         if self.is_measuring and self.serial_protocol.is_connected:
             frame = self.serial_protocol.build_tx_frame(dir=0, speed=0, estop=1, reset=0)
@@ -1456,7 +1402,7 @@ class PreviewWindow(QMainWindow):
 
         from PyQt5.QtWidgets import QFileDialog
 
-        default_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "collect")
+        default_dir = str(USER_ROOT / "collect") if not getattr(sys, "frozen", False) else str(DATA_DIR)
         os.makedirs(default_dir, exist_ok=True)
 
         file_path, _ = QFileDialog.getSaveFileName(
@@ -1514,18 +1460,11 @@ class PreviewWindow(QMainWindow):
         self._start_import_playback(d, v, t)
 
     def _append_import_points(self, d, v, t, upto):
-        """把导入数据的前 upto 个点增量写入数据/表格（供回放逐点显示）"""
-        while len(self.distance_data) < upto:
-            i = len(self.distance_data)
-            self.distance_data.append(d[i])
-            self.voice_data.append(v[i])
-            self.time_data.append(t[i])
-            r = self.data_table.rowCount()
-            self.data_table.insertRow(r)
-            self.data_table.setItem(r, 0, QTableWidgetItem(str(r + 1)))
-            self.data_table.setItem(r, 1, QTableWidgetItem(f"{d[i]:.2f}"))
-            self.data_table.setItem(r, 2, QTableWidgetItem(f"{v[i]:.2f}"))
-            self.data_table.setItem(r, 3, QTableWidgetItem(f"{t[i]:.2f}"))
+        """只追加本帧新增的原始采样。"""
+        start = len(self.distance_data)
+        self.distance_data.extend(d[start:upto])
+        self.voice_data.extend(v[start:upto])
+        self.time_data.extend(t[start:upto])
 
     def _start_import_playback(self, d, v, t, duration_ms=None):
         """导入后动态播放：在 duration_ms 内逐个点显示（临时功能）"""
@@ -1548,7 +1487,7 @@ class PreviewWindow(QMainWindow):
         self._playback_start = time.monotonic()
         self._playback_duration = float(duration_ms)
         self._playback_timer = QTimer(self)
-        self._playback_timer.setInterval(30)
+        self._playback_timer.setInterval(40)
         self._playback_timer.timeout.connect(self._playback_tick)
         self._playback_timer.start()
         self.chat_display.append(
@@ -1566,7 +1505,6 @@ class PreviewWindow(QMainWindow):
         if target == len(self.distance_data):
             return
         self._append_import_points(pb['d'], pb['v'], pb['t'], target)
-        self.data_table.scrollToBottom()
         if self.distance_data:
             self.realtime_cards["距离"].setText(f"{self.distance_data[-1]:.2f} cm")
             self.realtime_cards["声压"].setText(f"{self.voice_data[-1]:.2f} dB")
@@ -1632,6 +1570,7 @@ class PreviewWindow(QMainWindow):
         if reply == QMessageBox.Yes:
             # 清除自动登录
             UserManager().clear_auto_login()
+            self.logout_requested = True
             # 关闭窗口，run.py 会重新显示登录界面
             self.close()
 
@@ -1657,10 +1596,10 @@ class PreviewWindow(QMainWindow):
         self._extrema = ([], [])
         self._waveform_origin = None
         self._min_points_list = []
+        self._last_draw_count = 0
         self.distance_data.clear()
         self.voice_data.clear()
         self.time_data.clear()
-        self.data_table.setRowCount(0)
         self.fit_curve_data = None
         self.fit_result = None
         self.fit_curves.clear()
@@ -1726,7 +1665,7 @@ class PreviewWindow(QMainWindow):
         """将单条数据组记录追加到 data/experiment_data.xlsx"""
         from datetime import datetime
 
-        data_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'data')
+        data_dir = str(DATA_DIR)
         os.makedirs(data_dir, exist_ok=True)
         excel_path = os.path.join(data_dir, 'experiment_data.xlsx')
 
@@ -1778,7 +1717,7 @@ class PreviewWindow(QMainWindow):
         """导入数据组 CSV → _data_groups（供「处理数据组」使用）"""
         from PyQt5.QtWidgets import QFileDialog, QMessageBox
 
-        default_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'data')
+        default_dir = str(DATA_DIR)
         path, _ = QFileDialog.getOpenFileName(
             self, "导入数据组", default_dir if os.path.isdir(default_dir) else "",
             "CSV 文件 (*.csv);;所有文件 (*)"
@@ -2540,11 +2479,16 @@ class PreviewWindow(QMainWindow):
             ax.text(0.5, 0.44, "连接设备开始测量，或导入 CSV 文件", ha="center", va="center",
                     transform=ax.transAxes, color="#233F5C", fontsize=10)
 
+    def _draw_if_changed(self):
+        if len(self.distance_data) != self._last_draw_count:
+            self._draw_chart()
+
     def _draw_chart(self):
         """实时只绘制采样点，停止后标注与表格一致的前四个峰、谷。"""
         if not self.distance_data:
             return
         init_reading = self._cached_init_reading if self._waveform_origin is None else self._waveform_origin
+        self._last_draw_count = len(self.distance_data)
         mx = np.asarray(self.distance_data) * 10.0 + init_reading
         my = np.asarray(self.voice_data)
         # 按采样顺序对两个坐标分别做保形插值，可处理折返与相同距离的连续采样。
@@ -2555,7 +2499,13 @@ class PreviewWindow(QMainWindow):
             from scipy.interpolate import PchipInterpolator
             curve = PchipInterpolator(np.arange(len(mx)), np.column_stack((mx, my)))
             x_line, y_line = curve(np.arange((len(mx) - 1) * stride + 1) / stride).T
-        if (self.is_measuring or self._playback) and self.ax.lines and not self.fit_curves:
+        live = bool(self.is_measuring or self._playback)
+        if hasattr(self.figure, "set_layout_engine"):
+            if live and self.figure.get_layout_engine() is not None:
+                self.figure.set_layout_engine(None)
+            elif not live and self.figure.get_layout_engine() is None:
+                self.figure.set_layout_engine("tight", pad=1.2)
+        if live and self.ax.lines and not self.fit_curves:
             self.ax.lines[0].set_data(x_line, y_line)
             self.ax.lines[0].set_markevery(stride)
         else:

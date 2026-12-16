@@ -165,6 +165,16 @@ def validate_plan(raw: Any) -> Tuple[Optional[Dict[str, Any]], List[str]]:
         return None, errors
     if not clean_steps:
         return None, ["计划没有可执行步骤"]
+    measuring = False
+    for step in clean_steps:
+        if step["action"] == "start_measurement":
+            if measuring:
+                return None, ["请先停止上一次测量，再开始下一次。"]
+            measuring = True
+        elif step["action"] in ("stop_measurement", "estop"):
+            measuring = False
+    if measuring:
+        return None, ["测量计划缺少停止步骤，请补充后再执行。"]
     if total_delay > MAX_TOTAL_SECONDS:
         return None, [
             f"计划总等待 {total_delay:.1f}s 超过上限 {MAX_TOTAL_SECONDS:.0f}s，"

@@ -105,6 +105,25 @@ def test_stop_measurement_preserves_previous_runs(window):
     assert row(w.max_table, 2)[0] == '142.7'
 
 
+def test_assistant_offline_readings_and_units(window):
+    from core.ai_assistant import AIAssistantDialog
+    from core.ai_context import build_context
+
+    window._load_waveform_file(str(DEMO_REPLAY_CSV))
+    window.import_data_btn.click()
+    context = build_context(window)
+    assert context['curve_sample'][0]['x_mm'] == round(window.distance_data[0] * 10 + 60, 2)
+    assert len(context['curve_sample']) <= 24
+    assert context['max_points_mm'][0] == 142.7
+    assert context['reading_rows'][0]['min_mm'][0] == 83.5
+    with patch("core.ai_assistant.AISessionLogger", side_effect=OSError):
+        dlg = AIAssistantDialog(window)
+    dlg.local_btn.click()
+    assert "364.00 m/s" in dlg.chat_view.toPlainText()
+    assert not dlg._worker
+    dlg.close()
+
+
 def test_old_csv_formats():
     data = Path(__file__).resolve().parents[1] / 'data'
     assert len(PreviewWindow._parse_groups_csv(data / 'data_groups_15.csv')) == 15
@@ -122,7 +141,7 @@ def test_group_export_and_report(window, tmp_path, monkeypatch):
     w.sig_freq_input.setValue(1.5)
     w._start_import_playback(*read_waveform(DEMO_REPLAY_CSV), duration_ms=0)
     # 隔离真实实验记录，模拟在旧版工作簿后追加。
-    monkeypatch.setattr("core.main_window.__file__", str(tmp_path / 'core' / 'main_window.py'))
+    monkeypatch.setattr("core.main_window.DATA_DIR", tmp_path / "data")
     (tmp_path / 'data').mkdir()
     xlsx = tmp_path / 'data' / 'experiment_data.xlsx'
     wb = Workbook()

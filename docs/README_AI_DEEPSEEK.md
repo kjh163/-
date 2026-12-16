@@ -35,7 +35,7 @@
 ┌──────────────▼──────────────┐
 │ deepseek_client.py           │
 │  DeepSeek OpenAI 兼容接口    │
-│  deepseek-v4.1-flash / 非流式 │
+│  deepseek-v4.1-flash / 流式 │
 └──────────────┬──────────────┘
                │ 自然语言 + [PLAN_JSON]
 ┌──────────────▼──────────────┐
@@ -87,7 +87,7 @@ $env:DEEPSEEK_API_KEY = "sk-你的DeepSeekKey"
 python run.py
 ```
 
-方式二：首次打开 AI 助手且本地没有 Key 时，会自动弹出一个输入框；粘贴 Key 后点“保存并继续”即可。
+也可以在助手窗口点击「连接 AI」，填写自己的 Key 并保存。未配置时可用「核对读数」完成本地计算。
 如果暂时不填，可勾选“不再提示，稍后在「AI 设置」中填写”，下次打开不会重复弹窗；之后从助手右上角「AI 设置」补填。
 设置窗口也支持填 Key / Base URL / 模型，保存到 `config/deepseek.json`（已加入 `.gitignore`）。
 
