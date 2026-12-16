@@ -327,7 +327,8 @@ class PreviewWindow(QMainWindow):
         table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         table.verticalHeader().setMinimumSectionSize(18)
         table.verticalHeader().setSectionResizeMode(QHeaderView.Stretch)
-        table.verticalHeader().setFixedWidth(62)
+        table.verticalHeader().setDefaultAlignment(Qt.AlignCenter)
+        table.verticalHeader().setFixedWidth(72)
         table.setVerticalHeaderLabels(["位置", *[f"第{i}次" for i in range(1, 7)], "平均值"])
         table.setSelectionMode(QTableWidget.SingleSelection)
         table.setEditTriggers(QTableWidget.DoubleClicked | QTableWidget.EditKeyPressed |

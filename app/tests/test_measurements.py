@@ -6,6 +6,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import numpy as np
 import pytest
+from PyQt5.QtCore import Qt
 from PyQt5.QtWidgets import QApplication, QDialog, QFileDialog, QTableWidget
 
 from core.main_window import PreviewWindow, THEME
@@ -202,6 +203,11 @@ def test_layout_and_recorded_positions(window, app):
         w.resize(*size)
         app.processEvents()
         for table in w.reading_tables:
+            header = table.verticalHeader()
+            assert header.defaultAlignment() == Qt.AlignCenter
+            for r in range(table.rowCount()):
+                text_width = header.fontMetrics().horizontalAdvance(table.verticalHeaderItem(r).text())
+                assert header.width() - text_width >= 24
             rect = table.visualItemRect(table.item(7, 3))
             assert table.viewport().rect().contains(rect)
         assert w.record_group_btn.y() > w.max_table.geometry().bottom()
