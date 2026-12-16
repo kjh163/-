@@ -1,0 +1,31 @@
+--- a/bootloader/src/pyi_main.c
++++ b/bootloader/src/pyi_main.c
+@@ -427,4 +427,26 @@
+             if (pyi_create_temporary_application_directory(pyi_ctx) < 0) {
+-                PYI_ERROR("Could not create temporary directory!\n");
+-                return -1;
++                /* Windows: retry only in existing folders. Keep PyInstaller's
++                 * per-user directory permissions and automatic cleanup. */
++                char *local = pyi_getenv("LOCALAPPDATA");
++                int created = local && *local && pyi_setenv("TMP", local) == 0 &&
++                    pyi_create_temporary_application_directory(pyi_ctx) == 0;
++                free(local);
++                if (!created) {
++                    char folder[PYI_PATH_MAX];
++                    const char *slash = strrchr(pyi_ctx->executable_filename, '\\');
++                    if (slash) {
++                        size_t n = slash - pyi_ctx->executable_filename + 1;
++                        memcpy(folder, pyi_ctx->executable_filename, n);
++                        folder[n] = 0;
++                        created = pyi_setenv("TMP", folder) == 0 &&
++                            pyi_create_temporary_application_directory(pyi_ctx) == 0;
++                    }
++                }
++                if (!created) {
++                    PYI_ERROR_W(L"\u65e0\u6cd5\u521b\u5efa\u4e34\u65f6\u76ee\u5f55\u3002"
++                                L"\u8bf7\u5c06 EXE \u4fdd\u5b58\u5230\u684c\u9762\u540e\u518d\u6253\u5f00\u3002");
++                    return -1;
++                }
++                pyi_setenv("TMP", pyi_ctx->application_home_dir);
++                pyi_setenv("TEMP", pyi_ctx->application_home_dir);
+             }

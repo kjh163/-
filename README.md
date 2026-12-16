@@ -6,9 +6,9 @@
 
 ## Windows 64 位单文件版
 
-把 **声速测量实验.exe** 保存到自己可以写入的文件夹，双击打开。首次启动请等几秒。登录页可注册自己的账号，详见[使用说明](app/packaging/使用说明.txt)。
+从微信、QQ 或压缩包收到软件时，先将 **声速测量实验.exe** 保存到桌面或下载文件夹，再双击打开。首次启动请等几秒。登录页可注册自己的账号，详见[使用说明](app/packaging/使用说明.txt)。
 
-- **发给别人只需传这一个 EXE**。不需要安装 Python，也不用携带源码、模型或其他文件夹。运行期间会临时解包，正常退出后自动清理。请预留约 300 MB 可用空间。
+- **发给别人只需传这一个 EXE**。不需要安装 Python，也不用携带源码、模型或其他文件夹。启动时优先解包到 Windows 临时目录，如果无法写入，依次尝试当前用户的本地应用数据目录及 EXE 所在目录。正常退出后自动清理。请预留约 300 MB 可用空间。
 - 账户、设置和助手会话默认保存在 `%LOCALAPPDATA%\声速测量实验`。该位置不可写时使用程序旁的「本机数据」。从旧版升级时，若原程序旁有「本机数据」，请关闭旧版并把这个文件夹和新版 EXE 放在一起。不要转发这个文件夹。
 - 实验记录默认存入 Windows「文档」下的「声速测量实验」。若无法写入，改用本机数据目录下的「实验记录」。将鼠标停在「记录整组数据」上可查看实际路径。
 - 单文件版支持采集、常规波形分析、极值读数、Excel、报告和助手。在线对话需要自行配置密钥。可选的 PyTorch 模型和旧版知识库仅供源码使用。
@@ -22,11 +22,11 @@ python -m pip install -r app/requirements.txt
 python run.py
 ```
 
-在 Windows 上构建独立版时，先关闭正在运行的同名程序。以下命令会在项目根目录生成 `声速测量实验.exe`。
+在 Windows 64 位系统构建独立版需要 Python 3.12 及以上、Git 和 Visual Studio 的「使用 C++ 的桌面开发」组件。首次打包会下载并校验 PyInstaller 源码，在项目内编译支持临时目录回退的启动程序。生成的 `dist/声速测量实验.exe` 可单独复制和分发。
 
 ```powershell
-python -m pip install pyinstaller
-python -m PyInstaller --distpath . app/packaging/声速测量上位机.spec
+python -m pip install pyinstaller==6.21.0
+python app/packaging/build_windows.py
 ```
 
 ### 连接设备

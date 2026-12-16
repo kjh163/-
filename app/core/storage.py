@@ -3,23 +3,25 @@
 import os
 import sys
 from pathlib import Path
-from tempfile import NamedTemporaryFile
+from uuid import uuid4
+
+
+def _check_writable(directory):
+    directory.mkdir(parents=True, exist_ok=True)
+    # Windows 可能报告目录可写却拒绝创建文件。只尝试一次，避免临时文件库反复重试。
+    probe = directory / f".write-{uuid4().hex}"
+    probe.touch(exist_ok=False)
+    probe.unlink()
+    return directory
 
 
 def _writable_dir(preferred, fallback):
     if preferred:
         try:
-            preferred.mkdir(parents=True, exist_ok=True)
-            # Windows 目录存在也可能没有创建文件的权限。
-            with NamedTemporaryFile(dir=preferred):
-                pass
-            return preferred
+            return _check_writable(preferred)
         except OSError:
             pass
-    fallback.mkdir(parents=True, exist_ok=True)
-    with NamedTemporaryFile(dir=fallback):
-        pass
-    return fallback
+    return _check_writable(fallback)
 
 
 def _portable_paths(local, documents, app_dir):

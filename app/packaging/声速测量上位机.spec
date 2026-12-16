@@ -32,6 +32,5 @@ unused = {
 a.binaries = [entry for entry in a.binaries if Path(entry[0]).name not in unused]
 a.datas = [entry for entry in a.datas if 'sample_data' not in Path(entry[0]).parts]
 pyz = PYZ(a.pure)
-# 部分实验电脑禁止向系统临时目录写入。启动时在工作目录创建临时子目录，退出时自动清理。
 exe = EXE(pyz, a.scripts, a.binaries, a.datas, [],
-          name=app_name, icon=str(icon), console=False, upx=False, runtime_tmpdir='.')
+          name=app_name, icon=str(icon), console=False, upx=False)
