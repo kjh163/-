@@ -16,7 +16,7 @@ from rag.manager import RAGManager
 # 密钥不写入仓库：优先读环境变量 DEEPSEEK_API_KEY，
 # 其次读本地（已 gitignore 的）config/ai_key.txt。
 BASE_URL = "https://api.deepseek.com"
-MODEL_NAME = "deepseek-v4-flash"
+MODEL_NAME = "deepseek-v4.1-flash"
 
 
 def _load_api_key() -> str:

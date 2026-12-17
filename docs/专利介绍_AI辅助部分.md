@@ -137,7 +137,7 @@ LLM综合分析 → 输出诊断
 │ 桌面应用: PyQt5 + Matplotlib 实时图表                          │
 ├──────────────────────────────────────────────────────────────┤
 │ AI能力:                                                       │
-│  ├─ LLM: DeepSeek API (deepseek-v4-flash) — 对话/分析/评分   │
+│  ├─ LLM: DeepSeek API (deepseek-v4.1-flash) — 对话/分析/评分   │
 │  ├─ 嵌入模型: BAAI/bge-small-zh-v1.5 (512维) — 知识库向量化   │
 │  ├─ 推理加速: ONNX Runtime (快2-3x)                           │
 │  └─ 分词器: tokenizers (Rust, ~0.3秒加载)                     │

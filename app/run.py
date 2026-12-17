@@ -1,9 +1,9 @@
-"""声速测量实验上位机 - 启动入口
+"""声速测量实验上位机 - 启动入口a
 
 启动参数:
     --correction, -c VALUE   设置修正值（写入 config/app.json）
                              示例: python run.py --correction 0.00857
-"""
+"""                                                         
 
 import argparse
 import json
