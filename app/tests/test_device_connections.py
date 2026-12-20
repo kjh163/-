@@ -149,3 +149,74 @@ def test_wrong_device_is_released(devices, monkeypatch, device):
     assert "连接失败" in w._device_rows[device][2].text()
     assert w.port_combo.findText("COM9") > 0
     port.__exit__.assert_called_once()
+
+
+def test_cart_mixed_frames_after_noise_and_split_header():
+    cart = SerialProtocol()
+    cart.on_position_received = Mock()
+    cart.on_data_received = Mock()
+    cart.buffer.extend(bytes.fromhex("00 aa 55"))
+    cart._parse_frames()
+    body = bytes.fromhex("aa 55 02 d2 04 00 64 a2 fe ff ff")
+    frame = body + bytes([(sum(body) + 13) % 256, 13])
+    cart.buffer.extend(frame[2:8])
+    cart._parse_frames()
+    cart.on_position_received.assert_not_called()
+    cart.buffer.extend(frame[8:] + bytes.fromhex("aa 55 01 00 00 00 01 0e 0d"))
+    cart._parse_frames()
+    cart.on_position_received.assert_called_once_with(12.34, 1.0, -3.5)
+    cart.on_data_received.assert_called_once_with(0, 0.01)
+    assert not cart.buffer
+    assert cart.build_move_frame(-3.5, 10) == bytes.fromhex("aa 55 04 a2 fe ff ff 0a b8 0d")
+
+
+def test_target_move_protection(devices):
+    w, _, handles = devices
+    connect(w, "cart", "COM2")
+    w.speed_input.setValue(0)
+    w.target_pos_input.setValue(120)
+    w.move_to_btn.click()
+    assert not w._positioning
+    w.speed_input.setValue(100)
+    w.move_to_btn.click()
+    assert w._positioning and not w.init_read_input.isEnabled()
+    w._handle_serial_data(80, 3)
+    assert w._display_mm() == 60
+    w._on_move_watchdog()
+    assert not w._positioning and w.init_read_input.isEnabled()
+    assert not len(w.distance_data)
+    stop = w.serial_protocol.build_tx_frame(dir=0, speed=0, estop=1, reset=0)
+    wait_for(lambda: any(c.args[0] == stop for c in handles["COM2"].write.call_args_list))
+
+
+def test_close_stops_positioning(devices):
+    w, _, handles = devices
+    connect(w, "cart", "COM2")
+    w.speed_input.setValue(100)
+    w.target_pos_input.setValue(120)
+    w.move_to_btn.click()
+    assert w._positioning
+    w.close()
+    stop = w.serial_protocol.build_tx_frame(dir=0, speed=0, estop=1, reset=0)
+    assert handles["COM2"].write.call_args.args[0] == stop
+    assert not w._move_watchdog.isActive()
+
+
+def test_reverse_target_and_measurement_baseline(devices):
+    w, _, _ = devices
+    connect(w, "cart", "COM2")
+    w._sync_position(10.0)
+    w.speed_input.setValue(120)
+    w.target_pos_input.setValue(120)
+    w.move_to_btn.click()
+    assert w._positioning and w._dir_value == 0
+    w._handle_serial_data(80, 1, -2.0)
+    assert w._display_mm() == 140
+    w._handle_serial_data(80, 2, -4.0)
+    assert not w._positioning and not w.distance_data
+    assert w._cached_init_reading == w._display_mm() == 120
+    w._toggle_direction()
+    w._start_measurement()
+    w._handle_serial_data(80, 1, 1.0)
+    assert w._display_mm() == 130
+    assert w.distance_data[-1] == 1.0

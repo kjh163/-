@@ -25,6 +25,20 @@ class SerialProtocol:
     # [0xAA, 0x55, 0x01, voice_L, voice_H, time_H, time_L, checksum, 0x0D]
     RX_FRAME_LENGTH = 9
 
+    # ─── 下位机上报帧类型 ───
+    RX_TYPE_VOICE_TIME = 0x01            # 9 字节：声压 + 时间
+    RX_TYPE_VOICE_TIME_DISTANCE = 0x02   # 13 字节：声压 + 时间 + 带符号距离
+
+    # 0x02 帧的长度
+    # [0xAA, 0x55, 0x02, voice_L, voice_H, time_H, time_L,
+    #  dist_b0, dist_b1, dist_b2, dist_b3, checksum, 0x0D]
+    RX_FRAME_LENGTH_DISTANCE = 13
+
+    # 距离字段单位：1 个计数 = 0.01 cm（0.1 mm）。
+    # 下位机目前还不清楚脉冲→距离的换算常数，先统一按「计数」上报，
+    # 机械常数确定后改这一行（或让下位机按实际比例缩放即可）。
+    DISTANCE_UNIT_CM = 0.01
+
     def __init__(self):
         self.serial_port: Optional[serial.Serial] = None
         self.is_connected = False
@@ -38,6 +52,8 @@ class SerialProtocol:
 
         # 回调函数 (voice_db: dB精度0.01, time_s: 秒精度0.01)
         self.on_data_received: Optional[Callable[[float, float], None]] = None
+        # 0x02 帧回调 (voice_db, time_s, distance_cm)，距离带符号、单位 cm
+        self.on_position_received: Optional[Callable[[float, float, float], None]] = None
         self.on_error: Optional[Callable[[str], None]] = None
 
     @staticmethod
@@ -56,7 +72,7 @@ class SerialProtocol:
                 port=port,
                 baudrate=baudrate,
                 timeout=0,  # 读超时 = 0（非阻塞）
-                write_timeout=0.2  # 写超时 = 0.2s
+                write_timeout=1.0  # 写超时 = 1.0s，避免 USB 串口偶发卡顿直接判掉线
             )
             self.is_connected = True
             self.buffer.clear()
@@ -77,7 +93,7 @@ class SerialProtocol:
                 self.on_error(f"串口连接失败: {str(e)}")
             return False
 
-    def disconnect(self):
+    def disconnect(self, stop_motion=False):
         """关闭串口"""
         self.running = False
 
@@ -94,6 +110,9 @@ class SerialProtocol:
         if self.write_thread and self.write_thread.is_alive():
             self.write_thread.join(timeout=1.0)
 
+        # 先停止写线程，确保已排队的移动帧不会在急停后送出。
+        if stop_motion and self.is_connected:
+            self.send_frame_sync(self.build_tx_frame(dir=0, speed=0, estop=1, reset=0))
         self.is_connected = False
         self.buffer.clear()
         if self.serial_port and self.serial_port.is_open:
@@ -134,6 +153,26 @@ class SerialProtocol:
         frame = bytes([0xAA, 0x55, ctrl, dir, speed, estop, reset, checksum, self.FRAME_TAIL])
         return frame
 
+    def build_move_frame(self, distance_cm: float, speed: int) -> bytes:
+        """构建“移动到目标”帧（10 字节，上位机→下位机）
+        [0xAA, 0x55, 0x04, d0, d1, d2, d3, speed, checksum, 0x0D]
+
+        distance_cm: 相对当前位置的位移（cm），正=前进、负=后退，
+                     下位机用位置模式走完这段距离后由驱动器自动停。
+        speed: 1~255
+        """
+        if not (1 <= speed <= 255):
+            raise ValueError("定位速度必须在 1~255 范围内")
+        delta_001cm = int(round(distance_cm * 100.0))
+        if not (-2147483648 <= delta_001cm <= 2147483647):
+            raise ValueError("位移超出范围")
+
+        body = (bytes([0xAA, 0x55, 0x04])
+                + delta_001cm.to_bytes(4, "little", signed=True)
+                + bytes([speed]))
+        checksum = (sum(body) + self.FRAME_TAIL) & 0xFF
+        return body + bytes([checksum, self.FRAME_TAIL])
+
     def send_frame(self, frame: bytes, repeat: int = 1) -> bool:
         """发送帧（立即返回，非阻塞）"""
         if not self.is_connected or not self.serial_port:
@@ -172,6 +211,8 @@ class SerialProtocol:
                 # 使用阻塞获取，超时0.1秒
                 frame, repeat_count = self.write_queue.get(timeout=0.1)
                 with self.write_lock:
+                    if not self.running:
+                        return
                     for _ in range(repeat_count):
                         if self.serial_port and self.serial_port.is_open:
                             self.serial_port.write(frame)
@@ -208,9 +249,8 @@ class SerialProtocol:
                     data = self.serial_port.read(self.serial_port.in_waiting)
                     with self.read_lock:
                         self.buffer.extend(data)
-
-                    # 解析帧
-                    self._parse_frames()
+                        # 解析帧（必须在同一把锁里，否则和 clear_buffer 抢缓冲区）
+                        self._parse_frames()
                 else:
                     time.sleep(0.05)  # 空闲时降低轮询频率，不影响数据接收
             except Exception as e:
@@ -219,8 +259,8 @@ class SerialProtocol:
                 time.sleep(0.1)
 
     def _parse_frames(self):
-        """解析接收帧"""
-        while len(self.buffer) >= self.RX_FRAME_LENGTH:
+        """解析接收帧（0x01：声压+时间；0x02：声压+时间+带符号距离）。"""
+        while len(self.buffer) >= 3:
             # 查找帧头
             header_pos = -1
             for i in range(len(self.buffer) - 1):
@@ -237,31 +277,35 @@ class SerialProtocol:
             if header_pos > 0:
                 del self.buffer[:header_pos]
 
-            # 检查是否有足够的数据
-            if len(self.buffer) < self.RX_FRAME_LENGTH:
+            # 帧类型决定帧长；未知类型丢弃帧头继续找
+            if len(self.buffer) < 3:
+                return  # 清理噪声后可能只剩 AA 55，等待下一批数据
+            frame_type = self.buffer[2]
+            if frame_type == self.RX_TYPE_VOICE_TIME:
+                frame_length = self.RX_FRAME_LENGTH
+            elif frame_type == self.RX_TYPE_VOICE_TIME_DISTANCE:
+                frame_length = self.RX_FRAME_LENGTH_DISTANCE
+            else:
+                del self.buffer[:2]
+                continue
+
+            if len(self.buffer) < frame_length:
                 return
 
-            # 提取 9 字节
-            frame = bytes(self.buffer[:self.RX_FRAME_LENGTH])
+            frame = bytes(self.buffer[:frame_length])
 
-            # 检查帧尾（字节8 = 0x0D）
-            if frame[2] != 0x01 or frame[8] != self.FRAME_TAIL:
-                # 帧类型或帧尾不匹配，丢弃帧头
+            # 帧尾检查
+            if frame[-1] != self.FRAME_TAIL:
                 del self.buffer[:2]
                 continue
 
-            # 校验和验证
-            # 新帧格式: [0xAA, 0x55, 0x01, voice_L, voice_H, time_H, time_L, checksum, 0x0D]
-            # 校验和 = (0xAA + 0x55 + 0x01 + voice_L + voice_H + time_H + time_L + 0x0D) & 0xFF
-            calculated_checksum = (sum(frame[:7]) + frame[8]) & 0xFF
-            received_checksum = frame[7]
-
+            # 校验和 = (sum(除校验位和帧尾外所有字节) + 帧尾) & 0xFF
+            calculated_checksum = (sum(frame[:-2]) + frame[-1]) & 0xFF
+            received_checksum = frame[-2]
             if calculated_checksum != received_checksum:
-                # 校验和不匹配，丢弃帧头
                 del self.buffer[:2]
                 continue
 
-            # 解析数据（新协议）
             # 声压: voice_L + (voice_H << 8), 单位 0.01 dB, little-endian
             voice_raw = frame[3] | (frame[4] << 8)
             voice_db = voice_raw / 100.0
@@ -270,12 +314,17 @@ class SerialProtocol:
             time_raw = (frame[5] << 8) | frame[6]
             time_s = time_raw / 100.0
 
-            # 删除已解析的数据
-            del self.buffer[:self.RX_FRAME_LENGTH]
-
-            # 回调
-            if self.on_data_received:
-                self.on_data_received(voice_db, time_s)
+            if frame_type == self.RX_TYPE_VOICE_TIME:
+                del self.buffer[:frame_length]
+                if self.on_data_received:
+                    self.on_data_received(voice_db, time_s)
+            else:
+                # 距离: 有符号 32 位, 小端, 单位见 DISTANCE_UNIT_CM
+                distance_raw = int.from_bytes(frame[7:11], 'little', signed=True)
+                distance_cm = distance_raw * self.DISTANCE_UNIT_CM
+                del self.buffer[:frame_length]
+                if self.on_position_received:
+                    self.on_position_received(voice_db, time_s, distance_cm)
 
     def clear_buffer(self):
         """清空缓冲区"""

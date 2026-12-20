@@ -45,6 +45,8 @@ class PreviewWindow(QMainWindow):
 
     # 串口信号 (voice_db: dB精度0.01, time_s: 秒精度0.01)
     serial_data_received = pyqtSignal(float, float)
+    # 带距离的上报 (voice_db, time_s, distance_cm)，对应下位机 0x02 帧
+    serial_position_received = pyqtSignal(float, float, float)
     serial_error = pyqtSignal(str)
 
     def __init__(self):
@@ -60,6 +62,7 @@ class PreviewWindow(QMainWindow):
         # 串口协议
         self.serial_protocol = SerialProtocol()
         self.serial_protocol.on_data_received = self._on_serial_data
+        self.serial_protocol.on_position_received = self._on_serial_position
         self.serial_protocol.on_error = self._on_serial_error
 
         self._device_rows = {}
@@ -73,6 +76,7 @@ class PreviewWindow(QMainWindow):
         self.fit_complete.connect(self._handle_fit_complete)
         self.fit_error.connect(self._handle_fit_error)
         self.serial_data_received.connect(self._handle_serial_data)
+        self.serial_position_received.connect(self._handle_serial_data)
         self.serial_error.connect(self._handle_serial_error)
 
         # 安装全局事件过滤器：点击表格外任意区域提交编辑
@@ -92,6 +96,11 @@ class PreviewWindow(QMainWindow):
         self.is_measuring = False
         self._dir_value = 1  # 0=后退, 1=前进，与方向按钮同步
         self._last_distance_cm = 0.0  # 最近一次距离(cm)，停测时也更新，供小车到达检测用
+
+        # “移动到目标”状态
+        self._positioning = False
+        self._position_target_mm = None
+        self._position_dir = 1
 
         # 缓存高频读取的配置值（避免每次串口数据包都解析UI控件）
         self._cached_correction = 0.00857
@@ -121,6 +130,12 @@ class PreviewWindow(QMainWindow):
         self._response_timer = QTimer(self)
         self._response_timer.setSingleShot(True)
         self._response_timer.timeout.connect(self._on_response_timeout)
+
+        # “移动到目标”超时保护：1.5 秒收不到下位机数据就急停
+        self._move_watchdog = QTimer(self)
+        self._move_watchdog.setSingleShot(True)
+        self._move_watchdog.setInterval(1500)
+        self._move_watchdog.timeout.connect(self._on_move_watchdog)
 
         # 实时图表更新定时器
         self._chart_update_timer = QTimer(self)
@@ -198,6 +213,7 @@ class PreviewWindow(QMainWindow):
         left_sidebar.setContentsMargins(19, 18, 19, 16)
         left_sidebar.setSpacing(12)
         for device, title in (("cart", "小车连接"), ("origin", "初始读数"),
+                              ("target", "移动到目标"),
                               ("temp", "温度控制"), ("sig", "信号调节")):
             if left_sidebar.count():
                 line = QFrame()
@@ -212,6 +228,8 @@ class PreviewWindow(QMainWindow):
             left_sidebar.addLayout(header)
             if device == "origin":
                 left_sidebar.addWidget(self._create_calibration_panel())
+            elif device == "target":
+                left_sidebar.addWidget(self._create_target_panel())
             else:
                 status = QLabel("● 未连接")
                 header.addWidget(status)
@@ -317,6 +335,34 @@ class PreviewWindow(QMainWindow):
         grid.addWidget(QLabel("起点 mm"), 0, 0)
         grid.addWidget(self.init_read_input, 0, 1)
         grid.addWidget(self.restore_btn, 0, 2)
+        return widget
+
+    def _create_target_panel(self):
+        """“移动到目标”：目标位置(mm) + 移动按钮。"""
+        widget = QWidget()
+        grid = QGridLayout(widget)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(8)
+        grid.setColumnMinimumWidth(0, 82)
+        grid.setColumnStretch(1, 1)
+
+        self.target_pos_input = QDoubleSpinBox()
+        self.target_pos_input.setDecimals(1)
+        self.target_pos_input.setRange(0.0, 500.0)
+        self.target_pos_input.setSingleStep(1.0)
+        self.target_pos_input.setValue(200.0)
+        self.target_pos_input.setAlignment(Qt.AlignCenter)
+        self.target_pos_input.setButtonSymbols(QAbstractSpinBox.NoButtons)
+        self.target_pos_input.setToolTip("目标位置（mm），与图中“距离(mm)”一致（含起点）")
+
+        self.move_to_btn = QPushButton("移动")
+        self.move_to_btn.setFixedWidth(72)
+        self.move_to_btn.setToolTip("按当前速度移动到目标位置（不开始测量）")
+        self.move_to_btn.clicked.connect(self._move_to_target)
+
+        grid.addWidget(QLabel("目标 mm"), 0, 0)
+        grid.addWidget(self.target_pos_input, 0, 1)
+        grid.addWidget(self.move_to_btn, 0, 2)
         return widget
 
     def _create_reading_table(self, color, tint):
@@ -674,10 +720,14 @@ class PreviewWindow(QMainWindow):
             )
 
     def ai_set_speed(self, speed: int):
+        if self._positioning:
+            raise RuntimeError("定位期间不能更改速度或方向。")
         self.speed_input.setValue(max(0, min(255, int(speed))))
         self.chat_display.append(f"[AI] 速度设为 {self.speed_input.value()}")
 
     def ai_set_direction(self, direction: int):
+        if self._positioning:
+            raise RuntimeError("定位期间不能更改速度或方向。")
         direction = 1 if int(direction) else 0
         if direction == 1 and self._display_mm() >= 500.0:
             raise RuntimeError("已到达 500 mm 边界，禁止继续前进。")
@@ -854,10 +904,12 @@ class PreviewWindow(QMainWindow):
         self._refresh_ports()
 
     def _disconnect_cart(self, state):
-        self.serial_protocol.disconnect()
+        self.serial_protocol.disconnect(stop_motion=self.is_measuring or self._positioning)
         self._cart_confirmed = False
         if self.is_measuring:
             self._finish_measurement()
+        if self._positioning:
+            self._finish_positioning()
         self._device_status("cart", state, "#A12E38" if state == "已掉线" else "#314C68")
         self._refresh_ports()
 
@@ -965,6 +1017,8 @@ class PreviewWindow(QMainWindow):
 
     def _toggle_direction(self):
         """点击切换方向（500mm边界禁止前进）"""
+        if self._positioning:
+            return
         try:
             if self._dir_value == 0 and self._display_mm() >= 500.0:
                 self.chat_display.append("[限位] 已到达500mm边界，禁止前进")
@@ -991,6 +1045,8 @@ class PreviewWindow(QMainWindow):
             self.chat_display.append(f"[TX] 急停命令 {'已提交' if success else '失败'}")
         if self.is_measuring:
             self._finish_measurement()
+        elif self._positioning:
+            self._finish_positioning("已急停，移动到目标取消")
         elif playing:
             self._refresh_after_import(len(self.distance_data))
 
@@ -1009,9 +1065,117 @@ class PreviewWindow(QMainWindow):
         except Exception as e:
             self._log(f"[TX] 复位异常: {str(e)}")
 
+    # ═══ 移动到目标位置 ═══
+
+    def _position_lock_widgets(self):
+        """移动到目标期间禁用的控件，避免中途改方向/速度/目标。"""
+        return (self.start_measure_btn, self.move_to_btn, self.dir_btn,
+                self.reset_btn, self.speed_input, self.target_pos_input,
+                self.restore_btn, self.init_read_input, self.import_data_btn, self.clear_data_btn)
+
+    def _move_to_target(self):
+        """按当前速度移动到目标位置（mm，与图中“距离(mm)”坐标一致，含起点）。"""
+        if self.is_measuring:
+            self._show_status("测量中不能移动到目标位置，请先停止测量")
+            return
+        if self._positioning:
+            return
+        if not self.serial_protocol.is_connected:
+            self._show_status("请先在左侧连接小车，再移动到目标位置")
+            return
+
+        if self._playback is not None:
+            self._show_status("请先结束数据回放")
+            return
+        if self.speed_input.value() == 0:
+            self._show_status("移动速度必须大于 0")
+            return
+        target = float(self.target_pos_input.value())
+        init_reading = self._cached_init_reading
+        if not (0 <= init_reading <= target <= 500.0):
+            self._show_status(f"目标位置需在 {init_reading:.1f} ~ 500.0 mm 之间")
+            return
+
+        current = self._display_mm()
+        gap = target - current
+        if abs(gap) < 0.5:
+            self._show_status(f"当前位置 {current:.1f} mm，已在目标位置附近")
+            return
+
+        direction = 1 if gap > 0 else 0
+        speed = self.speed_input.value()
+        # 0x04 指令：下位机按相对位移用位置模式走，驱动器到位自动停
+        frame = self.serial_protocol.build_move_frame(gap / 10.0, speed)
+        if not self.serial_protocol.send_frame(frame):
+            self._show_status("移动命令发送失败")
+            return
+
+        self._dir_value = direction
+        self._update_dir_btn()
+        self._positioning = True
+        self._position_target_mm = target
+        self._position_dir = direction
+        self._distance_base_pending = True   # 下位机位移从 0 重新计，先把基准对齐当前位置
+        self._move_watchdog.start()
+        for widget in self._position_lock_widgets():
+            widget.setEnabled(False)
+        self._log(f"[移动] 目标 {target:.1f} mm | 当前 {current:.1f} mm | "
+                  f"{'前进' if direction else '后退'} | 速度 {speed} | {frame.hex(' ').upper()}")
+        self.reading_status.setText(f"移动中：{current:.1f} / {target:.1f} mm")
+
+    def _update_positioning(self):
+        """移动中每收到一帧：刷新显示，到达目标就发急停。"""
+        if not self._positioning or self._position_target_mm is None:
+            return
+        current = self._display_mm()
+        target = self._position_target_mm
+        self.reading_status.setText(f"移动中：{current:.1f} / {target:.1f} mm")
+        reached = current >= target if self._position_dir == 1 else current <= target
+        if current < self._cached_init_reading or current > 500:
+            self.serial_protocol.send_estop()
+            self._finish_positioning("位置超出范围，已请求急停，请核对初始读数")
+            return
+        if reached:
+            self.serial_protocol.send_estop()
+            self._finish_positioning(
+                f"已到达 {current:.1f} mm（目标 {target:.1f} mm），起点已更新",
+                arrived=True)
+
+    def _finish_positioning(self, message=None, arrived=False):
+        """结束“移动到目标”，恢复控件；到位时把起点更新为当前位置。"""
+        self._positioning = False
+        self._position_target_mm = None
+        self._move_watchdog.stop()
+        if arrived:
+            self._update_init_reading_to_current()
+        for widget in self._position_lock_widgets():
+            widget.setEnabled(True)
+        if message:
+            self._show_status(message)
+
+    def _update_init_reading_to_current(self):
+        """把当前位置记为新的“起点”（初始读数）：里程计清零，显示位置不变。"""
+        current = self._display_mm()
+        self.init_read_input.setText(f"{current:.1f}")
+        self._cached_init_reading = round(current, 1)
+        self._sync_position(0.0)
+        self._zero_dialog_shown = False
+
+    def _on_move_watchdog(self):
+        """移动期间收不到下位机数据：结束移动状态并急停。"""
+        if not self._positioning:
+            return
+        self.serial_protocol.send_estop()
+        current = self._display_mm()
+        self._finish_positioning(
+            f"已请求急停：1.5 秒未收到位置反馈，未更新起点（当前 {current:.1f} mm）")
+
     def _start_measurement(self):
         """开始测量 - 发送控制命令启动下位机"""
         if self.is_measuring:
+            return
+        if self._positioning:
+            self._show_status("正在移动到目标位置，请先急停")
             return
         if not self.serial_protocol.is_connected:
             self._show_status("请先在左侧连接小车，再开始测量")
@@ -1077,8 +1241,16 @@ class PreviewWindow(QMainWindow):
         """串口数据接收回调（线程安全）"""
         self.serial_data_received.emit(voice_db, time_s)
 
-    def _handle_serial_data(self, voice_db: float, time_s: float):
-        """处理接收的串口数据（新协议：声压0.01dB精度，时间0.01s精度）"""
+    def _on_serial_position(self, voice_db: float, time_s: float, distance_cm: float):
+        """带距离的串口数据回调（0x02 帧，线程安全）"""
+        self.serial_position_received.emit(voice_db, time_s, distance_cm)
+
+    def _handle_serial_data(self, voice_db: float, time_s: float, distance_cm=None):
+        """处理接收的串口数据（声压0.01dB精度，时间0.01s精度）。
+
+        ``distance_cm`` 不为 ``None`` 时表示下位机在 0x02 帧里直接上报了
+        带符号距离（单位 cm），此时不再用「时间 × 速度 × 修正系数」推算。
+        """
         if not self.serial_protocol.is_connected:
             return
         if not self._cart_confirmed:
@@ -1090,29 +1262,48 @@ class PreviewWindow(QMainWindow):
             self._log("[RX] 下位机响应正常")
 
         # 始终计算当前距离，供到达检测使用（使用缓存修正值，避免每次解析UI）
-        speed = self.speed_input.value()
-        dist_cm = time_s * speed * self._cached_correction
+        # 0x02 帧：直接用下位机上报的带符号距离；0x01 帧：沿用 时间×速度 推算
+        measured = distance_cm is not None
+        # 定点移动必须有真实位移反馈。旧协议只用于正常测量。
+        if self._positioning and not measured:
+            return
+        if measured:
+            dist_cm = distance_cm
+        else:
+            speed = self.speed_input.value()
+            dist_cm = time_s * speed * self._cached_correction
 
         # ── 里程计累积 ──
         if not hasattr(self, '_odometer_cm'):
             self._odometer_cm = 0.0
             self._odometer_base = 0.0
             self._last_distance_cm = 0.0
-        active = self.is_measuring
+        active = self.is_measuring or self._positioning
         if active:
-            prev_odo = self._odometer_cm
-            if dist_cm < prev_odo * 0.3 and prev_odo > 1.0 and not getattr(self, '_odo_reset_done', False):
-                self._odometer_base = prev_odo
-                self._odo_reset_done = True
-                self.chat_display.append(f"[里程计] 计数器归零，基值={self._odometer_base:.2f}cm")
-            move_dir = self._dir_value
-            if move_dir == 0:
-                self._odometer_cm = self._odometer_base - dist_cm
-            else:
+            if measured:
+                if getattr(self, '_distance_base_pending', False):
+                    # 新一轮测量：下位机的位移从 0 重新计，先把基准对齐到当前位置
+                    self._odometer_base = self._odometer_cm
+                    self._distance_base_pending = False
+                # 下位机上报的位移已带符号，直接叠加到基准上，不再按方向翻转
                 self._odometer_cm = self._odometer_base + dist_cm
+            else:
+                prev_odo = self._odometer_cm
+                if dist_cm < prev_odo * 0.3 and prev_odo > 1.0 and not getattr(self, '_odo_reset_done', False):
+                    self._odometer_base = prev_odo
+                    self._odo_reset_done = True
+                    self.chat_display.append(f"[里程计] 计数器归零，基值={self._odometer_base:.2f}cm")
+                move_dir = self._dir_value
+                if move_dir == 0:
+                    self._odometer_cm = self._odometer_base - dist_cm
+                else:
+                    self._odometer_cm = self._odometer_base + dist_cm
             self._last_distance_cm = self._odometer_cm
 
-
+        # 移动到目标：刷新显示，到达就停
+        if self._positioning:
+            self._move_watchdog.start()
+            self._update_positioning()
 
         # ── 限位保护 ──
         init_reading = self._cached_init_reading
@@ -1312,9 +1503,10 @@ class PreviewWindow(QMainWindow):
             self._ai_dialog.close()
             self._ai_dialog.deleteLater()
         self._port_refresh_timer.stop()
-        if self.is_measuring and self.serial_protocol.is_connected:
-            frame = self.serial_protocol.build_tx_frame(dir=0, speed=0, estop=1, reset=0)
-            self.serial_protocol.send_frame_sync(frame)
+        if self.serial_protocol.is_connected:
+            self.serial_protocol.disconnect(stop_motion=self.is_measuring or self._positioning)
+        self._move_watchdog.stop()
+        self._positioning = False
         self.is_measuring = False
 
         # 停止响应检测定时器
@@ -1327,10 +1519,6 @@ class PreviewWindow(QMainWindow):
 
         # 停止导入回放定时器
         self._stop_import_playback()
-
-        # 断开串口
-        if self.serial_protocol.is_connected:
-            self.serial_protocol.disconnect()
 
         for link in self._links.values():
             link.stop()
@@ -1593,6 +1781,7 @@ class PreviewWindow(QMainWindow):
     def _reset_waveform(self):
         self._stop_import_playback()
         self._odo_reset_done = False
+        self._distance_base_pending = True   # 下次带距离的帧到达时重设里程计基准
         self._zero_dialog_shown = False
         self._extrema = ([], [])
         self._waveform_origin = None

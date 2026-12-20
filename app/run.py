@@ -28,6 +28,23 @@ os.environ['OMP_NUM_THREADS'] = '1'
 os.environ['MKL_NUM_THREADS'] = '1'
 os.environ['OPENBLAS_NUM_THREADS'] = '1'
 
+# ═══ Qt 插件路径（源码运行）═══
+# PyQt5 安装在含中文的路径下时，Qt 自己算出的插件目录会变成 "D:/????/..."，
+# 启动时报 "Could not find the Qt platform plugin"，窗口打不开。
+# 这里用 Python 拿到的真实路径显式指定；打包成 exe 后由 PyInstaller 处理，不动它。
+if not getattr(sys, "frozen", False):
+    try:
+        import PyQt5
+
+        _qt_plugins = os.path.join(os.path.dirname(PyQt5.__file__), "Qt5", "plugins")
+        if os.path.isdir(_qt_plugins):
+            os.environ.setdefault("QT_PLUGIN_PATH", _qt_plugins)
+            _qt_platforms = os.path.join(_qt_plugins, "platforms")
+            if os.path.isdir(_qt_platforms):
+                os.environ.setdefault("QT_QPA_PLATFORM_PLUGIN_PATH", _qt_platforms)
+    except Exception:
+        pass
+
 # jieba 分词缓存重定向到项目目录
 os.environ['JIEBA_CACHE_DIR'] = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data')
 try:
