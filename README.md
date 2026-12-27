@@ -2,7 +2,7 @@
 
 **从驻波测量到实验报告的教学科研工作台**
 
-[下载 Windows R21](https://github.com/kjh163/-/releases/tag/r21) · [观看完整操作演示（R20）](https://github.com/kjh163/-/releases/download/r20/SoundSpeed-R20-Demo.mp4) · [查看全部版本](https://github.com/kjh163/-/releases)
+[下载 Windows R21](https://github.com/kjh163/SSM/releases/tag/r21) · [观看完整操作演示（R20）](https://github.com/kjh163/SSM/releases/download/r20/SoundSpeed-R20-Demo.mp4) · [查看全部版本](https://github.com/kjh163/SSM/releases)
 
 面向大学物理声速测量实验，将小车位移与声压采集、温度和频率控制、驻波极值识别、声速与不确定度计算、AI 实验指导和形成性评价整合到同一工作台。学生不只得到一个声速数值，还能从原始波形追溯读数、理解计算依据、发现异常并改进实验。
 
@@ -84,7 +84,7 @@ flowchart LR
 
 ### 直接运行（推荐）
 
-1. 在 [R21 发布页](https://github.com/kjh163/-/releases/tag/r21) 下载 `SoundSpeed-R21-Windows.exe`。
+1. 在 [R21 发布页](https://github.com/kjh163/SSM/releases/tag/r21) 下载 `SoundSpeed-R21-Windows.exe`。
 2. 双击启动并登录。免安装 EXE 不需要另外安装 Python。
 3. 没有仪器时，可导入自己已有的历史 CSV，点击「显示全部」完成回放，核对极值和结果。
 4. 有真实设备时，按实验装置操作规程连接小车、温控和信号源，确认温度及频率后再开始测量。
@@ -175,9 +175,9 @@ Windows 打包入口见 [app/packaging](app/packaging/) 及其中的构建脚本
 
 | 版本 | 主要更新 | 离线回归 |
 | --- | --- | ---: |
-| [R21](https://github.com/kjh163/-/releases/tag/r21) | 减少冗余侧栏标签，压缩布局，常规窗口完整呈现波形和双极值表 | 308 项通过 |
-| [R20](https://github.com/kjh163/-/releases/tag/r20) | 统一纸白、碳黑、信号绯红配色，内置思源黑体，报告纵向附录；完整演示 | 305 项通过 |
-| [R19](https://github.com/kjh163/-/releases/tag/r19) | 测量模式、工作台交互、AI 导师与实验追溯 | 272 项通过 |
+| [R21](https://github.com/kjh163/SSM/releases/tag/r21) | 减少冗余侧栏标签，压缩布局，常规窗口完整呈现波形和双极值表 | 308 项通过 |
+| [R20](https://github.com/kjh163/SSM/releases/tag/r20) | 统一纸白、碳黑、信号绯红配色，内置思源黑体，报告纵向附录；完整演示 | 305 项通过 |
+| [R19](https://github.com/kjh163/SSM/releases/tag/r19) | 测量模式、工作台交互、AI 导师与实验追溯 | 272 项通过 |
 
 R21 已验证 125% / 150% DPI、三种常规逻辑窗口尺寸、空态/单次/混合条件历史回放，主区滚动范围为零；极窄窗口仍按需滚动。独立发布 EXE、根目录 EXE、dist EXE 和启动脚本自检通过。完整回归含一项第三方库弃用警告。
 
