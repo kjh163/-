@@ -22,7 +22,7 @@ from PyQt5.QtWidgets import (
     QVBoxLayout,
 )
 
-APP_BUILD_TAG = "2026.12.27-R20"
+APP_BUILD_TAG = "2026.12.27-R21"
 
 
 def get_startup_log_path() -> Path:

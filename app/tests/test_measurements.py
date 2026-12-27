@@ -585,3 +585,41 @@ def test_workbench_one_playback_source_and_matching_controls(window, app):
     assert w.stop_measure_btn.isEnabled() and w.estop_btn.isEnabled()
     w._stop_measurement()
     check_controls()
+
+@pytest.mark.parametrize("size", [(1365, 710), (1280, 666), (1536, 820)])
+def test_standard_workbench_fits_without_scroll(window, app, size):
+    from core.theme import app_font
+    old_font = app.font()
+    app.setFont(app_font(11))
+    w = window
+    try:
+        w.resize(*size)
+        w.show()
+        w._set_motion(False)
+        w.settings_btn.setChecked(True)
+        QTest.qWait(100)
+        sections = (w._sec_devices, w._sec_params, w._sec_position, w._sec_session)
+        assert all(not s.meta_label.text() and not s.meta_label.isVisible() for s in sections)
+        for stage in ("empty", "single", "mixed"):
+            if stage == "single":
+                w._load_waveform_file(str(DEMO_REPLAY_CSV))
+                w.finish_replay_btn.click()
+            if stage == "mixed":
+                f = next(DEMO_REPLAY_CSV.parent.glob("2-*.csv"))
+                w._load_waveform_file(str(f))
+                w.finish_replay_btn.click()
+            for rail in (True, False):
+                w.settings_btn.setChecked(rail)
+                QTest.qWait(100)
+                scroll = w.work_scroll
+                assert scroll.verticalScrollBar().maximum() == 0
+                assert scroll.horizontalScrollBar().maximum() == 0
+                for widget in (*w.reading_tables, w.record_group_btn, w.table_result, w.canvas):
+                    assert scroll.viewport().rect().contains(widget.mapTo(scroll.viewport(), QPoint()))
+                    assert scroll.viewport().rect().contains(widget.mapTo(scroll.viewport(), widget.rect().bottomRight()))
+                assert w.estop_btn.isVisible()
+                assert all(t.rowCount() == 8 and t.columnCount() == 4 for t in w.reading_tables)
+                if rail and size[1] >= 710:
+                    assert w._left_scroll.verticalScrollBar().maximum() == 0
+    finally:
+        app.setFont(old_font)

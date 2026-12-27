@@ -551,7 +551,7 @@ QFrame#settings QPushButton#sectionToggle {
     font-size: 13px;
     font-weight:bold;
     text-align: left;
-    padding: 8px 4px;
+    padding: 5px 4px;
 }
 QFrame#settings QPushButton#sectionToggle:hover {
     background-color: @light_gray@;

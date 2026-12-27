@@ -81,7 +81,7 @@ class CollapsibleSection(QWidget):
         self._title = title
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
-        root.setSpacing(6)
+        root.setSpacing(4)
 
         head = QHBoxLayout()
         head.setContentsMargins(0, 0, 0, 0)
@@ -104,8 +104,8 @@ class CollapsibleSection(QWidget):
 
         self.body = QWidget()
         self.body_layout = QVBoxLayout(self.body)
-        self.body_layout.setContentsMargins(2, 2, 2, 4)
-        self.body_layout.setSpacing(8)
+        self.body_layout.setContentsMargins(2, 1, 2, 3)
+        self.body_layout.setSpacing(5)
         self.slide = Slide(self.body)
         root.addWidget(self.slide)
 
@@ -629,8 +629,8 @@ class PreviewWindow(QMainWindow):
         left_panel = QFrame()
         left_panel.setObjectName("settings")
         left_sidebar = QVBoxLayout(left_panel)
-        left_sidebar.setContentsMargins(16, 12, 16, 12)
-        left_sidebar.setSpacing(12)
+        left_sidebar.setContentsMargins(16, 8, 16, 8)
+        left_sidebar.setSpacing(8)
 
         # 预构建设备连接行（保持三通道串口独立协议与 _device_rows 结构不变）
         cart_status = QLabel("未连接")
@@ -650,7 +650,7 @@ class PreviewWindow(QMainWindow):
         self.port_combo, self.connect_btn, self.status_label = self._device_rows["cart"]
 
         # 分组 1（默认展开）：设备连接
-        self._sec_devices = CollapsibleSection("设备连接", expanded=True, meta="三通道串口")
+        self._sec_devices = CollapsibleSection("设备连接", expanded=True)
         channel_hints = {"小车": "位移与声压", "温控": "恒温控制", "信号源": "频率输出"}
         for title_txt, st_lbl, conn_w in (
             ("小车", cart_status, cart_conn_w),
@@ -678,20 +678,20 @@ class PreviewWindow(QMainWindow):
         left_sidebar.addWidget(self._sec_devices)
 
         # 分组 2（默认展开）：温频参数
-        self._sec_params = CollapsibleSection("温频参数", expanded=True, meta="核心条件")
+        self._sec_params = CollapsibleSection("温频参数", expanded=True)
         self._sec_params.body_layout.addWidget(temp_param_w)
         self._sec_params.body_layout.addWidget(sig_param_w)
         left_sidebar.addWidget(self._sec_params)
 
         # 分组 3（默认收起）：位置与校准（次要项）
-        self._sec_position = CollapsibleSection("位置与校准", expanded=False, meta="次要")
+        self._sec_position = CollapsibleSection("位置与校准", expanded=False)
         self._sec_position.body_layout.addWidget(self._create_calibration_panel())
         self._sec_position.body_layout.addWidget(self._create_target_panel())
         self._sec_position.body_layout.addWidget(sig_amp_w)
         left_sidebar.addWidget(self._sec_position)
 
         # 分组 4（默认收起）：会话与账号（次要项）
-        self._sec_session = CollapsibleSection("会话与账号", expanded=False, meta="更多")
+        self._sec_session = CollapsibleSection("会话与账号", expanded=False)
         if username:
             account = QLabel("当前账号　" + username)
             account.setTextFormat(Qt.PlainText)
@@ -703,7 +703,7 @@ class PreviewWindow(QMainWindow):
         self._sec_session.body_layout.addWidget(logout_btn)
         left_sidebar.addWidget(self._sec_session)
 
-        self.rail_note = QLabel("连接、下发和测量都需手动确认。急停随时可用。")
+        self.rail_note = QLabel("操作需手动确认，急停始终可用。")
         self.rail_note.setObjectName("railNote")
         self.rail_note.setWordWrap(True)
         left_sidebar.addWidget(self.rail_note)
@@ -955,7 +955,7 @@ class PreviewWindow(QMainWindow):
         widget = QWidget()
         layout = QVBoxLayout(widget)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(8)
+        layout.setSpacing(6)
         chart_card = QFrame()
         chart_card.setObjectName("panel")
         self._chart_card = chart_card
@@ -1069,7 +1069,7 @@ class PreviewWindow(QMainWindow):
         grid = QGridLayout(self._inline_readings)
         grid.setContentsMargins(12, 8, 12, 8)
         grid.setHorizontalSpacing(16)
-        grid.setVerticalSpacing(4)
+        grid.setVerticalSpacing(3)
         grid.setColumnStretch(0, 1)
         grid.setColumnStretch(1, 1)
         title = QHBoxLayout()
@@ -1087,11 +1087,11 @@ class PreviewWindow(QMainWindow):
         grid.addWidget(self.min_table, 2, 0)
         grid.addWidget(self.max_table, 2, 1)
         footer = QHBoxLayout()
-        self.record_group_btn.setFixedSize(128, 44)
+        self.record_group_btn.setFixedSize(128, 40)
         footer.addWidget(self.record_group_btn)
         footer.setSpacing(16)
         detail = QVBoxLayout()
-        detail.setSpacing(4)
+        detail.setSpacing(3)
         detail.addWidget(self.analysis_panel.diag_evidence)
         detail.addWidget(self.analysis_panel.diag_quality)
         footer.addLayout(detail, 1)
@@ -1626,7 +1626,7 @@ class PreviewWindow(QMainWindow):
     def _settle_rail(self):
         self._left_scroll.setFixedWidth(self._left_rail_width())
         pad = 8 if self.width() < 920 else 16
-        self._left_scroll.widget().layout().setContentsMargins(pad, 12, pad, 12)
+        self._left_scroll.widget().layout().setContentsMargins(pad, 8, pad, 8)
         self._rail.set_open(self.settings_btn.isChecked(), False)
         self._layout_controls()
         self.canvas.end_slide()
@@ -1652,16 +1652,16 @@ class PreviewWindow(QMainWindow):
         if stacked:
             self.analysis_panel.setMaximumWidth(16777215)
         margin = 8 if compact else 12
-        self._workspace_layout.setContentsMargins(margin, 4 if compact else 8, margin, 4 if compact else margin)
+        self._workspace_layout.setContentsMargins(margin, 3 if compact else 6, margin, 3 if compact else 8)
         self._workspace_layout.setSpacing(4 if compact else 8)
         # 短而宽的工作区收紧上下留白，让保存行与图、表同时可见。
         short = compact and available >= 1024
-        inset = 4 if short else 8
+        inset = 3 if short else 6
         self._chart_card.layout().setContentsMargins(12, inset, 12, inset)
         self._inline_readings.layout().setContentsMargins(12, inset, 12, inset)
         # A compact two-line diagnosis must not increase the shared chart row.
-        self._chart_card.setMinimumHeight(216 if short or compact else 256)
-        row_height = 24 if compact else 32
+        self._chart_card.setMinimumHeight((210 if short else 216) if compact else 250)
+        row_height = 24 if compact else 30
         for table in self.reading_tables:
             table.verticalHeader().setFixedWidth(48 if compact else 64)
             table.verticalHeader().setDefaultSectionSize(row_height)
@@ -1743,10 +1743,10 @@ class PreviewWindow(QMainWindow):
 
         combo = QComboBox()
         combo.setMinimumWidth(110)
-        combo.setFixedHeight(36)
+        combo.setFixedHeight(34)
         button = QPushButton("连接")
         button.setFixedWidth(60)
-        button.setFixedHeight(36)
+        button.setFixedHeight(34)
         button.setObjectName("connect_btn")
         button.clicked.connect(lambda: self._toggle_device(device))
         combo.setAccessibleName({"cart": "小车串口", "temp": "温控串口", "sig": "信号源串口"}[device])
@@ -1763,7 +1763,7 @@ class PreviewWindow(QMainWindow):
         pgrid = QGridLayout(param_widget)
         pgrid.setContentsMargins(0, 0, 0, 0)
         pgrid.setHorizontalSpacing(8)
-        pgrid.setVerticalSpacing(6)
+        pgrid.setVerticalSpacing(4)
         pgrid.setColumnMinimumWidth(0, 56)
         pgrid.setColumnStretch(1, 1)
 
@@ -1774,8 +1774,8 @@ class PreviewWindow(QMainWindow):
         apply_btn = QPushButton("下发")
         apply_btn.setObjectName("subtleBtn")
         apply_btn.setFixedWidth(60)
-        apply_btn.setFixedHeight(36)
-        field.setFixedHeight(36)
+        apply_btn.setFixedHeight(34)
+        field.setFixedHeight(34)
         apply_btn.setEnabled(False)
         apply_btn.clicked.connect(lambda: self._apply_device(device))
         pgrid.addWidget(field, 0, 1)
