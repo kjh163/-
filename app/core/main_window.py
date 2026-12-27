@@ -2,6 +2,7 @@
 声速测量实验上位机 - 高级配色预览
 基于 main_window.py 的完整功能布局
 """
+from core.theme import palette_text, app_font, mpl_font, configure_matplotlib_font
 
 import sys
 import os
@@ -49,14 +50,14 @@ class _EmptyReadingDelegate(QStyledItemDelegate):
             painter.save()
             if option.state & QStyle.State_Selected:
                 painter.fillRect(option.rect, option.palette.highlight())
-            painter.setPen(QColor("#C4B8A8"))
+            painter.setPen(QColor(palette_text("@border_dark@")))
             painter.drawText(option.rect.adjusted(0, 0, -4, 0), Qt.AlignRight | Qt.AlignVCenter, "—")
             painter.restore()
             return
         super().paint(painter, option, index)
 
 
-def _chevron_icon(expanded: bool, color: str = "#3A4448") -> QIcon:
+def _chevron_icon(expanded: bool, color: str = palette_text("@secondary@")) -> QIcon:
     """用 Qt 绘制折叠箭头，避免依赖字体里的罕见三角字符。"""
     pix = QPixmap(24, 24)
     pix.setDevicePixelRatio(2.)
@@ -281,19 +282,19 @@ class OfflineDemoDialog(QDialog):
         card, layout = self._card()
         data = self._data
         fig = Figure(figsize=(6.4, 2.6), dpi=100)
-        fig.set_facecolor("#FFFCF6")
+        fig.set_facecolor(palette_text("@surface@"))
         ax = fig.add_subplot(111)
-        ax.set_facecolor("#FFFCF6")
-        ax.plot(data["distance_mm"], data["pressure"], color="#0F766E", linewidth=1.4, label="合成声压")
+        ax.set_facecolor(palette_text("@surface@"))
+        ax.plot(data["distance_mm"], data["pressure"], color=palette_text("@signal@"), linewidth=1.4, label="合成声压")
         min_db = [float(np.interp(x, data["distance_mm"], data["pressure"])) for x in data["min_mm"]]
         max_db = [float(np.interp(x, data["distance_mm"], data["pressure"])) for x in data["max_mm"]]
-        ax.scatter(data["min_mm"], min_db, c="#1F4E54", marker="v", s=36, zorder=3, label="极小值")
-        ax.scatter(data["max_mm"], max_db, c="#8A5A12", s=36, marker="^", zorder=3, label="极大值")
+        ax.scatter(data["min_mm"], min_db, c=palette_text("@carbon@"), marker="v", s=36, zorder=3, label="极小值")
+        ax.scatter(data["max_mm"], max_db, c=palette_text("@plot_max@"), s=36, marker="^", zorder=3, label="极大值")
         from matplotlib.font_manager import FontProperties
-        font = FontProperties(family="Microsoft YaHei", size=9)
+        font = mpl_font(9)
         ax.set_xlabel("距离 (mm)", fontproperties=font)
         ax.set_ylabel("声压 (dB)", fontproperties=font)
-        ax.grid(True, alpha=0.6, color="#DED4C3")
+        ax.grid(True, alpha=0.6, color=palette_text("@border@"))
         legend = ax.legend(loc="lower center", bbox_to_anchor=(0.5, 1.0), ncol=3, frameon=False, prop=font)
         for text in legend.get_texts():
             text.set_fontproperties(font)
@@ -431,6 +432,7 @@ class PreviewWindow(QMainWindow):
 
     def __init__(self, *, offline=False, username=""):
         super().__init__()
+        self.setFont(app_font(11))
         self.setWindowTitle("温频可控声速测量系统")
         self.setWindowIcon(app_icon())
         self.setMinimumSize(QSize(760, 520))
@@ -638,9 +640,9 @@ class PreviewWindow(QMainWindow):
             st_lbl.setObjectName("channelStatus")
             st_lbl.setAlignment(Qt.AlignCenter)
             st_lbl.setStyleSheet(
-                "color: #3A4448; font-size: 12px; font-weight: 600;"
+                palette_text("color: @secondary@; font-size: 12px; font-weight:bold;"
                 " background-color: transparent; border: none;"
-                " border-radius: 8px; padding: 4px 8px;"
+                " border-radius: 8px; padding: 4px 8px;")
             )
         cart_conn_w = self._create_device_panel("cart", cart_status)
         temp_conn_w, temp_param_w = self._create_device_panel("temp", temp_status)
@@ -919,28 +921,28 @@ class PreviewWindow(QMainWindow):
                               QTableWidget.AnyKeyPressed | QTableWidget.SelectedClicked)
         table.setShowGrid(False)
         table.setItemDelegate(_EmptyReadingDelegate(table))
-        table.setStyleSheet("""
-            QTableWidget { border:none; background:#FFFCF6; color:#29241D;
-                font:15px "Consolas"; selection-background-color:#DCEFE9; selection-color:#0F3F3C; }
+        table.setStyleSheet(palette_text("""
+            QTableWidget { border:none; background:@surface@; color:@carbon@;
+                font:bold 15px Source Han Sans CN; selection-background-color:@hover@; selection-color:@carbon@; }
             QTableWidget[compact="true"] { font-size:13px; }
             QTableWidget::item { padding:0; border:none; }
-            QHeaderView::section { background:#FFFCF6; color:#62594F;
-                font:13px "Microsoft YaHei"; padding:0; border:none; }
+            QHeaderView::section { background:@surface@; color:@secondary@;
+                font:bold 13px Source Han Sans CN; padding:0; border:none; }
             QLineEdit { min-height:0; padding:0 4px; border-radius:4px; }
-        """)
+        """))
         for r in range(8):
             for c in range(4):
                 item = QTableWidgetItem(f"第{c+1}点" if r == 0 else "")
                 item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 if r in (0, 7):
                     item.setFlags(Qt.ItemIsEnabled)
-                    item.setForeground(QColor("#0F5C56" if r == 7 else "#62594F"))
+                    item.setForeground(QColor(palette_text("@carbon@") if r == 7 else palette_text("@secondary@")))
                     if r == 0:
-                        font = QFont("Microsoft YaHei")
+                        font = app_font(11)
                         font.setPixelSize(12)
                         item.setFont(font)
                 elif not item.text():
-                    item.setForeground(QColor("#C4B8A8"))
+                    item.setForeground(QColor(palette_text("@border_dark@")))
                 table.setItem(r, c, item)
         table.itemChanged.connect(self._on_reading_changed)
         table.cellClicked.connect(lambda r, _: self._select_trial(r))
@@ -996,17 +998,17 @@ class PreviewWindow(QMainWindow):
         self._chart_row.addWidget(self.analysis_panel)
         layout.addLayout(self._chart_row, 1)
 
-        rcParams['font.sans-serif'] = ['Microsoft YaHei', 'SimHei', 'DejaVu Sans']
+        configure_matplotlib_font()
         rcParams['axes.unicode_minus'] = False
 
-        self.figure = Figure(figsize=(7, 4.4), dpi=100, facecolor='#FFFCF6')
+        self.figure = Figure(figsize=(7, 4.4), dpi=100, facecolor=palette_text('@surface@'))
         self.canvas = WaveformCanvas(self.figure)
-        self.canvas.setStyleSheet("background-color: #FFFCF6;")
+        self.canvas.setStyleSheet(palette_text("background-color: @surface@;"))
         self.canvas.setMinimumHeight(160)
         self.canvas.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
         chart_layout.addWidget(self.canvas, 1)
 
-        self.ax = self.figure.add_subplot(111, facecolor='#FFFCF6')
+        self.ax = self.figure.add_subplot(111, facecolor=palette_text('@surface@'))
         self.canvas.mpl_connect("resize_event", self._position_plot)
         self._style_waveform()
         self.canvas.setToolTip("圆点为原始采样值，按记录顺序直线连接。Ctrl + 滚轮缩放，左键拖拽平移，双击复原。")
@@ -1362,7 +1364,7 @@ class PreviewWindow(QMainWindow):
             busy = self.is_measuring or bool(self._playback) or self._positioning
             self.conditions_btn.setEnabled(not busy)
             self.record_group_btn.setEnabled(bool(count) and not issue and not busy)
-            self.table_result.setStyleSheet("color:#902E21" if issue else "")
+            self.table_result.setStyleSheet(palette_text("color:@attention@") if issue else "")
             self.table_result.setWordWrap(bool(issue))
             if issue:
                 self.table_result.setText(issue)
@@ -1401,9 +1403,9 @@ class PreviewWindow(QMainWindow):
         layout.setContentsMargins(8, 6, 8, 6)
         layout.setSpacing(4)
 
-        _card_qss = "QFrame { background-color: #FFFFFF; border: 1px solid #E5E7EB; border-radius: 4px; }"
-        _lbl_qss = "color: #000000; font-size: 10px; border: none; background: transparent;"
-        _val_qss = "color: #0F766E; font-size: 14px; font-weight: bold; font-family: 'Cascadia Code', monospace; border: none; background: transparent;"
+        _card_qss = palette_text("QFrame { background-color: @white@; border: 1px solid @border@; border-radius: 4px; }")
+        _lbl_qss = palette_text("color: @carbon@; font-size: 10px; border: none; background: transparent;")
+        _val_qss = palette_text("color: @carbon@; font-size: 14px; font-weight:bold; font-family:Source Han Sans CN; border: none; background: transparent;")
 
         # 基础数据卡片 - 2列网格布局
         grid_layout = QGridLayout()
@@ -1432,7 +1434,7 @@ class PreviewWindow(QMainWindow):
 
         # 拟合结果卡片 - 2列网格布局
         fit_title = QLabel("拟合结果")
-        fit_title.setStyleSheet("color: #0F766E; font-size: 11px; font-weight: bold; margin-top: 2px;")
+        fit_title.setStyleSheet(palette_text("color: @carbon@; font-size: 11px; font-weight:bold; margin-top: 2px;"))
         layout.addWidget(fit_title)
 
         fit_grid = QGridLayout()
@@ -1487,7 +1489,7 @@ class PreviewWindow(QMainWindow):
         """创建紧凑标签"""
         lbl = QLabel(text)
         lbl.setFixedWidth(25)
-        lbl.setStyleSheet("color: #000000; font-size: 11px;")
+        lbl.setStyleSheet(palette_text("color: @carbon@; font-size: 11px;"))
         return lbl
 
     def _create_control_bar(self) -> QWidget:
@@ -1500,7 +1502,7 @@ class PreviewWindow(QMainWindow):
 
         # 速度控件先创建，稍后按数据 / 运动 / 运行 / 急停分组放入底栏
         spd_lbl = QLabel("速度")
-        spd_lbl.setStyleSheet("color: #5C564F; font-size: 13px; font-weight: 500;")
+        spd_lbl.setStyleSheet(palette_text("color: @secondary@; font-size: 13px; font-weight:bold;"))
         self.speed_input = QSpinBox()
         self.speed_input.setRange(0, 255)
         self.speed_input.setValue(120)
@@ -1657,7 +1659,8 @@ class PreviewWindow(QMainWindow):
         inset = 4 if short else 8
         self._chart_card.layout().setContentsMargins(12, inset, 12, inset)
         self._inline_readings.layout().setContentsMargins(12, inset, 12, inset)
-        self._chart_card.setMinimumHeight(208 if short else 216 if compact else 256)
+        # A compact two-line diagnosis must not increase the shared chart row.
+        self._chart_card.setMinimumHeight(216 if short or compact else 256)
         row_height = 24 if compact else 32
         for table in self.reading_tables:
             table.verticalHeader().setFixedWidth(48 if compact else 64)
@@ -1825,16 +1828,16 @@ class PreviewWindow(QMainWindow):
         self._port_refresh_timer.start()
         QTimer.singleShot(0, self._auto_refresh_ports)
 
-    def _device_status(self, device, text, color="#C5D0DE", detail=""):
+    def _device_status(self, device, text, color=palette_text("@border@"), detail=""):
         status = self._device_rows[device][2]
         status.setText(text)
         ink = {
-            "#6EE7B7": ("#1F4E54", "#E7F1F0", "#C5D8D6"),
-            "#FBBF24": ("#8A5A12", "#F8F1E3", "#E4D3B0"),
-            "#FCA5A5": ("#9B2C2C", "#F8E8E6", "#E4C4C0"),
-        }.get(color, ("#3A4448", "#F2F0EB", "#D5D0C8"))
+            palette_text("@device_connected@"): (palette_text("@carbon@"), palette_text("@hover@"), palette_text("@border@")),
+            palette_text("@device_pending@"): (palette_text("@plot_max@"), palette_text("@light_gray@"), palette_text("@border@")),
+            palette_text("@device_fault@"): (palette_text("@attention@"), palette_text("@attention_bg@"), palette_text("@attention_edge@")),
+        }.get(color, (palette_text("@secondary@"), palette_text("@light_gray@"), palette_text("@border@")))
         status.setStyleSheet(
-            f"color: {ink[0]}; font-size: 12px; font-weight: 600;"
+            f"color: {ink[0]}; font-size: 12px; font-weight:bold;"
             f" background-color: {ink[1]}; border: none;"
             " border-radius: 8px; padding: 4px 8px;"
         )
@@ -1917,10 +1920,10 @@ class PreviewWindow(QMainWindow):
         if device == "cart":
             if self.serial_protocol.connect(port, 115200):
                 self._need_reconnect.discard("cart")
-                self._device_status("cart", "等待数据", "#FBBF24", "串口已打开，收到有效的小车数据后确认连接")
+                self._device_status("cart", "等待数据", palette_text("@device_pending@"), "串口已打开，收到有效的小车数据后确认连接")
             else:
                 self._need_reconnect.add("cart")
-                self._device_status("cart", "连接失败", "#FCA5A5")
+                self._device_status("cart", "连接失败", palette_text("@device_fault@"))
                 self._show_status(f"{port} 连接失败，可点「重连」再试")
             self._refresh_source_ui()
         else:
@@ -1928,7 +1931,7 @@ class PreviewWindow(QMainWindow):
             self._links[device] = link
             link.received.connect(self._device_received)
             link.finished.connect(self._device_finished)
-            self._device_status(device, "检测中", "#FBBF24")
+            self._device_status(device, "检测中", palette_text("@device_pending@"))
             link.start()
         self._refresh_ports()
 
@@ -1945,7 +1948,7 @@ class PreviewWindow(QMainWindow):
             self._show_status(f"{last} 已掉线，端口恢复后可点「重连」")
         elif state == "未连接":
             self._need_reconnect.discard("cart")
-        self._device_status("cart", state, "#FCA5A5" if state == "已掉线" else "#C5D0DE")
+        self._device_status("cart", state, palette_text("@device_fault@") if state == "已掉线" else palette_text("@border@"))
         self._refresh_ports()
         self._refresh_source_ui()
 
@@ -1979,7 +1982,7 @@ class PreviewWindow(QMainWindow):
         if not link.is_connected or applied is not None:
             link.is_connected = True
             self._need_reconnect.discard(device)
-            self._device_status(device, "已连接", "#6EE7B7")
+            self._device_status(device, "已连接", palette_text("@device_connected@"))
             button.setEnabled(True)
 
     def _device_finished(self):
@@ -1998,11 +2001,11 @@ class PreviewWindow(QMainWindow):
             state = "已掉线" if link.is_connected else "连接失败"
             self._need_reconnect.add(device)
             self._last_ports[device] = link.port
-            self._device_status(device, state, "#FCA5A5", link.error)
+            self._device_status(device, state, palette_text("@device_fault@"), link.error)
             self._show_status(f"{link.port} {state}，{link.error}。可点「重连」再试")
         else:
             self._need_reconnect.discard(device)
-            self._device_status(device, "未连接", "#C5D0DE")
+            self._device_status(device, "未连接", palette_text("@border@"))
         self._refresh_ports()
 
     def _clear_buffer(self):
@@ -2307,7 +2310,7 @@ class PreviewWindow(QMainWindow):
             return
         if not self._cart_confirmed:
             self._cart_confirmed = True
-            self._device_status("cart", "已连接", "#6EE7B7")
+            self._device_status("cart", "已连接", palette_text("@device_connected@"))
         if self._waiting_response:
             self._waiting_response = False
             self._response_timer.stop()
@@ -2511,7 +2514,7 @@ class PreviewWindow(QMainWindow):
 
     def _show_status(self, text):
         error = any(word in text for word in ("失败", "无效", "已满", "禁止", "请填写有效"))
-        color = "#A32133" if error else "#3D4A3F"
+        color = palette_text("@attention@") if error else palette_text("@secondary@")
         self.reading_status.setStyleSheet(f"color: {color}; font-size: 13px;")
         self.reading_status.setText(text)
         self.reading_status.setToolTip(text)
@@ -2520,9 +2523,9 @@ class PreviewWindow(QMainWindow):
             self.alert_label.setToolTip(text)
             self.alert_label.setText(text)
             self.alert_label.setStyleSheet(
-                "color: #7A2430; background: #F8E8E6; padding: 4px 8px; border-radius: 4px;"
+                palette_text("color: @attention@; background: @attention_bg@; padding: 4px 8px; border-radius: 4px;")
                 if error else
-                "color: #3F4A40; background: transparent; padding: 4px 0;"
+                palette_text("color: @secondary@; background: transparent; padding: 4px 0;")
             )
 
     def _on_reading_changed(self, item):
@@ -2542,7 +2545,7 @@ class PreviewWindow(QMainWindow):
                 self._show_status("请填写有效的毫米读数，已恢复原值")
             item.setText(text)
             item.setData(Qt.UserRole, text)
-            item.setForeground(QColor("#29241D" if text else "#C4B8A8"))
+            item.setForeground(QColor(palette_text("@carbon@") if text else palette_text("@border_dark@")))
             font = item.font()
             font.setBold(bool(text))
             item.setFont(font)
@@ -2614,8 +2617,8 @@ class PreviewWindow(QMainWindow):
                 vals = [v for v in column if v is not None]
                 item = table.item(7, c)
                 item.setText(f"{sum(vals)/len(vals):.1f}" if vals else "")
-                item.setForeground(QColor("#0F3F3C"))
-                item.setBackground(QColor("#F1F6F1"))
+                item.setForeground(QColor(palette_text("@carbon@")))
+                item.setBackground(QColor(palette_text("@light_gray@")))
                 font = item.font()
                 font.setBold(True)
                 item.setFont(font)
@@ -2953,7 +2956,7 @@ class PreviewWindow(QMainWindow):
                     text = f"{cm * 10 + self._waveform_origin:.1f}"
                     item.setText(text)
                     item.setData(Qt.UserRole, text)
-                    item.setForeground(QColor("#29241D"))
+                    item.setForeground(QColor(palette_text("@carbon@")))
                     font = item.font()
                     font.setBold(True)
                     item.setFont(font)
@@ -3086,9 +3089,9 @@ class PreviewWindow(QMainWindow):
                         item = table.item(r, c)
                         item.setText("")
                         item.setData(Qt.UserRole, None)
-                        item.setForeground(QColor("#C4B8A8"))
+                        item.setForeground(QColor(palette_text("@border_dark@")))
                         if r == 7:
-                            item.setBackground(QColor("#F1F6F1"))
+                            item.setBackground(QColor(palette_text("@light_gray@")))
         self._sync_reading_context()
         self._select_mean(None)
         self._show_status("已清空读数，保留已存实验")
@@ -3296,7 +3299,7 @@ class PreviewWindow(QMainWindow):
                             text = f"{x:.1f}"
                             item.setText(text)
                             item.setData(Qt.UserRole, text)
-                            item.setForeground(QColor("#29241D"))
+                            item.setForeground(QColor(palette_text("@carbon@")))
                             font = item.font()
                             font.setBold(True)
                             item.setFont(font)
@@ -3533,8 +3536,8 @@ class PreviewWindow(QMainWindow):
         charts_v = QVBoxLayout()
         charts_v.setSpacing(6)
         fig1, fig2 = Figure(figsize=(5.2, 3.4), dpi=100), Figure(figsize=(5.2, 3.4), dpi=100)
-        fig1.set_facecolor("#FFFCF6")
-        fig2.set_facecolor("#FFFCF6")
+        fig1.set_facecolor(palette_text("@surface@"))
+        fig2.set_facecolor(palette_text("@surface@"))
         canvas1 = FigureCanvas(fig1)
         canvas2 = FigureCanvas(fig2)
         canvas1.setMinimumHeight(220)
@@ -3623,13 +3626,13 @@ class PreviewWindow(QMainWindow):
         conclusion_row.setSpacing(6)
 
         conclusion_lbl = QLabel("实验结论")
-        conclusion_lbl.setStyleSheet("color: #000000; font-size: 12px;")
+        conclusion_lbl.setStyleSheet(palette_text("color: @carbon@; font-size: 12px;"))
         conclusion_text = NotesEdit()
         conclusion_text.setReadOnly(False)
         conclusion_text.setFixedHeight(84)
         conclusion_text.setStyleSheet(
-            "QTextEdit { background-color: #FFFFFF; color: #2D3748; border: 1px solid #E5E7EB; "
-            "font-size: 12px; padding: 4px; }"
+            palette_text("QTextEdit { background-color: @white@; color: @carbon@; border: 1px solid @border@; "
+            "font-size: 12px; padding: 4px; }")
         )
         conclusion_text.setPlaceholderText("请在此手动填写实验结论...")
         conclusion_text.setPlainText(self._experiment_conclusion)
@@ -3665,7 +3668,7 @@ class PreviewWindow(QMainWindow):
         delete_btn.clicked.connect(delete_row)
         btn_row.addWidget(delete_btn)
         clear_btn = QPushButton("清空记录")
-        clear_btn.setStyleSheet("QPushButton { color: #AE3745; }")
+        clear_btn.setStyleSheet(palette_text("QPushButton { color: @attention@; }"))
         clear_btn.clicked.connect(clear_rows)
         btn_row.addWidget(clear_btn)
 
@@ -3704,15 +3707,15 @@ class PreviewWindow(QMainWindow):
 
         xs = np.asarray(x, dtype=float)
         ys = np.asarray(y, dtype=float)
-        ax.set_facecolor("#FFFCF6")
-        ax.scatter(xs, ys, c="#0F766E", s=36, zorder=3, label="实验点")
+        ax.set_facecolor(palette_text("@surface@"))
+        ax.scatter(xs, ys, c=palette_text("@signal@"), s=36, zorder=3, label="实验点")
 
         fit = self._fit_original_points(xs, ys) if show_fit else None
         axis_values = list(ys)
         if fit:
             x_line = np.linspace(fit["x_min"], fit["x_max"], 50)
             y_line = fit["slope"] * x_line + fit["intercept"]
-            ax.plot(x_line, y_line, color="#8A5A12", linewidth=1.6, zorder=2, label="拟合直线")
+            ax.plot(x_line, y_line, color=palette_text("@plot_max@"), linewidth=1.6, zorder=2, label="拟合直线")
             axis_values.extend([float(y_line[0]), float(y_line[-1])])
             formula = self._fit_formula_text(fit, x_symbol, x_unit or xlabel)
         else:
@@ -3728,15 +3731,15 @@ class PreviewWindow(QMainWindow):
         if condition_text:
             meta += f"    {condition_text}"
         heading = "" if compact_ui else title + "\n"
-        ax.set_title(heading + (formula + "\n" if formula else "") + meta, color="#20262B", fontsize=8.5, pad=8)
-        ax.set_xlabel(xlabel, color="#20262B", fontsize=9)
-        ax.set_ylabel(ylabel, color="#20262B", fontsize=9)
-        ax.tick_params(colors="#20262B", labelsize=8)
-        ax.grid(True, alpha=0.7, color="#DED4C3", linestyle=(0, (1, 1)))
+        ax.set_title(heading + (formula + "\n" if formula else "") + meta, color=palette_text("@carbon@"), fontsize=8.5, pad=8)
+        ax.set_xlabel(xlabel, color=palette_text("@carbon@"), fontsize=9)
+        ax.set_ylabel(ylabel, color=palette_text("@carbon@"), fontsize=9)
+        ax.tick_params(colors=palette_text("@carbon@"), labelsize=8)
+        ax.grid(True, alpha=0.7, color=palette_text("@border@"), linestyle=(0, (1, 1)))
         for spine in ax.spines.values():
-            spine.set_color("#DED4C3")
+            spine.set_color(palette_text("@border@"))
         fig = ax.figure
-        fig.set_facecolor("#FFFCF6")
+        fig.set_facecolor(palette_text("@surface@"))
         try:
             fig.set_layout_engine("tight")
         except Exception:
@@ -3775,7 +3778,7 @@ class PreviewWindow(QMainWindow):
         cur = fig.get_size_inches()
         try:
             fig.set_size_inches(4.6, 3.0)  # 固定导出尺寸，避免随窗口大小变化
-            fig.savefig(path, dpi=150, bbox_inches='tight', facecolor='#FFFCF6')
+            fig.savefig(path, dpi=150, bbox_inches='tight', facecolor=palette_text('@surface@'))
             self.chat_display.append(f"[系统] {name}已导出到 {path}")
         except Exception as e:
             self.chat_display.append(f"[错误] 导出{name}失败: {e}")
@@ -3790,19 +3793,19 @@ class PreviewWindow(QMainWindow):
     @staticmethod
     def _style_mini_axes(ax, xlabel, ylabel):
         """统一设置小图的坐标轴/网格/边框样式"""
-        ax.set_xlabel(xlabel, color='#20262B', fontsize=9)
-        ax.set_ylabel(ylabel, color='#20262B', fontsize=9)
-        ax.tick_params(colors='#20262B', labelsize=8)
-        ax.grid(True, alpha=0.7, color='#DED4C3', linestyle=(0, (1, 1)))
+        ax.set_xlabel(xlabel, color=palette_text('@carbon@'), fontsize=9)
+        ax.set_ylabel(ylabel, color=palette_text('@carbon@'), fontsize=9)
+        ax.tick_params(colors=palette_text('@carbon@'), labelsize=8)
+        ax.grid(True, alpha=0.7, color=palette_text('@border@'), linestyle=(0, (1, 1)))
         for spine in ax.spines.values():
-            spine.set_color('#DED4C3')
+            spine.set_color(palette_text('@border@'))
 
     @staticmethod
     def _fig_card(title: str, tag: str, canvas, subtitle: str = "") -> QFrame:
         """把一张图画布包成带标题的卡片；tag 为卡片副标题（频率或温度），subtitle 放拟合方程等信息"""
         card = QFrame()
         card.setStyleSheet(
-            "QFrame { background-color: #FFFCF6; border: 1px solid #DED4C3; border-radius: 6px; }"
+            palette_text("QFrame { background-color: @surface@; border: 1px solid @border@; border-radius: 6px; }")
         )
         v = QVBoxLayout(card)
         v.setContentsMargins(6, 4, 6, 6)
@@ -3813,8 +3816,8 @@ class PreviewWindow(QMainWindow):
         head.setContentsMargins(0, 0, 0, 0)
         head.setSpacing(6)
         lbl = QLabel(f"{title} · {tag}")
-        lbl.setStyleSheet("border: none; background: transparent; color: #20262B;"
-                          " font-size: 12px; font-weight: bold;")
+        lbl.setStyleSheet(palette_text("border: none; background: transparent; color: @carbon@;"
+                          " font-size: 12px; font-weight:bold;"))
         head.addWidget(lbl)
         head.addStretch()
 
@@ -3824,27 +3827,27 @@ class PreviewWindow(QMainWindow):
         lh.setContentsMargins(0, 0, 0, 0)
         lh.setSpacing(4)
         dot = QLabel("●")
-        dot.setStyleSheet("border: none; background: transparent; color: #0F766E; font-size: 13px;")
+        dot.setStyleSheet(palette_text("border: none; background: transparent; color: @signal@; font-size: 13px;"))
         lh.addWidget(dot)
         t1 = QLabel("实验点")
-        t1.setStyleSheet("border: none; background: transparent; color: #2D3748; font-size: 11px;")
+        t1.setStyleSheet(palette_text("border: none; background: transparent; color: @carbon@; font-size: 11px;"))
         lh.addWidget(t1)
         dash = QLabel("─")
-        dash.setStyleSheet("border: none; background: transparent; color: #8A5A12;"
-                           " font-size: 13px; font-weight: bold;")
+        dash.setStyleSheet(palette_text("border: none; background: transparent; color: @plot_max@;"
+                           " font-size: 13px; font-weight:bold;"))
         lh.addWidget(dash)
         t2 = QLabel("拟合直线")
-        t2.setStyleSheet("border: none; background: transparent; color: #2D3748; font-size: 11px;")
+        t2.setStyleSheet(palette_text("border: none; background: transparent; color: @carbon@; font-size: 11px;"))
         lh.addWidget(t2)
         head.addWidget(legend)
         v.addLayout(head)
 
         if subtitle:
             sub = QLabel(subtitle)
-            sub.setStyleSheet("border: none; background: transparent; color: #2D3748;"
-                              " font-size: 11px;")
+            sub.setStyleSheet(palette_text("border: none; background: transparent; color: @carbon@;"
+                              " font-size: 11px;"))
             v.addWidget(sub)
-        canvas.setStyleSheet("background-color: #FFFCF6;")
+        canvas.setStyleSheet(palette_text("background-color: @surface@;"))
         v.addWidget(canvas)
         return card
 
@@ -3875,7 +3878,7 @@ class PreviewWindow(QMainWindow):
             return
 
         # 中文字体
-        rcParams['font.sans-serif'] = ['SimHei', 'Microsoft YaHei']
+        configure_matplotlib_font()
         rcParams['axes.unicode_minus'] = False
 
         freqs = sorted({r["freq_khz"] for r in recs})
@@ -3922,7 +3925,7 @@ class PreviewWindow(QMainWindow):
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
-        scroll.setStyleSheet("QScrollArea { border: none; background-color: #F7F3EB; }")
+        scroll.setStyleSheet(palette_text("QScrollArea { border: none; background-color: @paper@; }"))
         body = QWidget()
         grid = QGridLayout(body)
         grid.setContentsMargins(0, 0, 0, 0)
@@ -3952,8 +3955,8 @@ class PreviewWindow(QMainWindow):
             chart_source = _chart_source(f_recs)
 
             fig_t = Figure(figsize=(5.0, 3.6), dpi=100)
-            fig_t.set_facecolor('#FFFCF6')
-            ax = fig_t.add_subplot(111, facecolor='#FFFCF6')
+            fig_t.set_facecolor(palette_text('@surface@'))
+            ax = fig_t.add_subplot(111, facecolor=palette_text('@surface@'))
             fit = self._draw_fit_chart(
                 ax, xs, ys, "温度 (℃)", "实验声速 (m/s)",
                 f"温度-声速 · {f:g} kHz",
@@ -3979,8 +3982,8 @@ class PreviewWindow(QMainWindow):
             chart_source = _chart_source(t_recs)
 
             fig_f = Figure(figsize=(5.0, 3.6), dpi=100)
-            fig_f.set_facecolor('#FFFCF6')
-            axf = fig_f.add_subplot(111, facecolor='#FFFCF6')
+            fig_f.set_facecolor(palette_text('@surface@'))
+            axf = fig_f.add_subplot(111, facecolor=palette_text('@surface@'))
             fit = self._draw_fit_chart(
                 axf, xs, ys, "频率 (kHz)", "实验声速 (m/s)",
                 f"频率-声速 · {T:g} ℃",
@@ -4042,8 +4045,8 @@ class PreviewWindow(QMainWindow):
                 added_legend = None
                 previous_title = ax.get_title() if ax is not None else ""
                 if ax is not None and title:
-                    ax.set_title(title, fontproperties=FontProperties(family="Microsoft YaHei", size=9),
-                                 color='#2D3748')
+                    ax.set_title(title, fontproperties=mpl_font(9),
+                                 color=palette_text('@carbon@'))
                     # 导出时把「实验点 / 拟合直线」图例加回图内（界面上图例在图表外，
                     # 但导出的图片仍保留图例）
                     if ax.get_legend() is not None:
@@ -4051,7 +4054,7 @@ class PreviewWindow(QMainWindow):
                     added_legend = ax.legend(fontsize=7, loc='best', framealpha=0.9)
                     fig.tight_layout()
                 fig.savefig(os.path.join(out_dir, f"{name}.png"), dpi=150,
-                            bbox_inches='tight', facecolor='#FFFCF6')
+                            bbox_inches='tight', facecolor=palette_text('@surface@'))
                 saved += 1
                 if ax is not None and title:
                     ax.set_title(previous_title)
@@ -4078,7 +4081,7 @@ class PreviewWindow(QMainWindow):
         # 存储本次拟合
         freq_hz = result.get('frequency_hz', 0)
         source = result.get('source', '')
-        color = '#E53E3E'
+        color = palette_text('@signal@')
 
         # 优先使用 plot_x/plot_y（模型预测的精细曲线），否则使用原始数据距离
         plot_x = result.get('plot_x')
@@ -4253,27 +4256,27 @@ class PreviewWindow(QMainWindow):
 
     def _style_waveform(self):
         ax = self.ax
-        ax.set_facecolor("#FFFCF6")
+        ax.set_facecolor(palette_text("@surface@"))
         from matplotlib.ticker import MaxNLocator, FuncFormatter
         self._position_plot()
         if self.distance_data:
             ax.annotate("声压 (dB)", (0, 1), xycoords="axes fraction", xytext=(-26, 4),
-                        textcoords="offset points", color="#48433C", fontsize=9, va="bottom")
+                        textcoords="offset points", color=palette_text("@secondary@"), fontsize=9, va="bottom")
             ax.annotate("距离 (mm)", (1, 0), xycoords="axes fraction", xytext=(8, -6),
-                        textcoords="offset points", color="#48433C", fontsize=9, ha="right", va="top")
+                        textcoords="offset points", color=palette_text("@secondary@"), fontsize=9, ha="right", va="top")
             ax.yaxis.set_major_locator(MaxNLocator(5, min_n_ticks=3))
             def distance_tick(x, _):
                 left, right = ax.get_xlim()
                 return f"{x:g}" if (right - x) * (self.canvas.width() - 56) > (right - left) * 70 else ""
             ax.xaxis.set_major_formatter(FuncFormatter(distance_tick))
-        ax.tick_params(colors="#514A41", labelsize=9, length=3, width=0.6)
-        ax.grid(True, which="major", color="#EFE6D8", linewidth=0.6, linestyle="-", alpha=0.9)
+        ax.tick_params(colors=palette_text("@secondary@"), labelsize=9, length=3, width=0.6)
+        ax.grid(True, which="major", color=palette_text("@border_soft@"), linewidth=0.6, linestyle="-", alpha=0.9)
         ax.set_axisbelow(True)
         ax.spines["top"].set_visible(False)
         ax.spines["right"].set_visible(False)
         for side in ("left", "bottom"):
             ax.spines[side].set_visible(True)
-            ax.spines[side].set_color("#DED4C3")
+            ax.spines[side].set_color(palette_text("@border@"))
             ax.spines[side].set_linewidth(0.7)
         if not self.distance_data:
             ax.set_xticks([])
@@ -4314,16 +4317,16 @@ class PreviewWindow(QMainWindow):
             self._style_waveform()
             self.ax.plot(
                 mx, my,
-                color="#0F766E", linewidth=1.6, antialiased=True,
+                color=palette_text("@signal@"), linewidth=1.6, antialiased=True,
                 solid_joinstyle="round", marker="o", markersize=2.4,
-                markevery=1, markerfacecolor="#0F766E", markeredgewidth=0,
+                markevery=1, markerfacecolor=palette_text("@signal@"), markeredgewidth=0,
                 label=terms["curve"], zorder=3,
             )
         self.ax.lines[0].get_path().should_simplify = False
         for points, marker, color, lbl in zip(
             self._extrema,
             ("v", "^"),
-            ("#1F4E54", "#8A5A12"),
+            (palette_text("@carbon@"), palette_text("@plot_max@")),
             (terms["min"], terms["max"]),
         ):
             if points:
@@ -4331,7 +4334,7 @@ class PreviewWindow(QMainWindow):
                 self.ax.scatter(
                     np.asarray(xs) * 10 + init_reading, ys,
                     marker=marker, color=color, s=64,
-                    edgecolor="#FCFCF8", linewidth=1.0, label=lbl, zorder=6,
+                    edgecolor=palette_text("@field@"), linewidth=1.0, label=lbl, zorder=6,
                 )
 
         for idx, fc in enumerate(self.fit_curves):
@@ -4346,7 +4349,7 @@ class PreviewWindow(QMainWindow):
                 fdist_mm = np.array(fdist) * 10.0 + init_reading
                 self.ax.plot(
                     fdist_mm, curve,
-                    color="#756C5F", linewidth=1.4, linestyle="--",
+                    color=palette_text("@muted@"), linewidth=1.4, linestyle="--",
                     label="拟合曲线 (参考)" if idx == 0 else None, zorder=4,
                 )
 
@@ -4356,7 +4359,7 @@ class PreviewWindow(QMainWindow):
                 fontsize=8.6, ncol=4, handlelength=1.5, columnspacing=1.0,
             )
             for txt in leg.get_texts():
-                txt.set_color("#3F3830")
+                txt.set_color(palette_text("@secondary@"))
 
         prefix = terms["point"]
         latest_name = f"{prefix}最新" if prefix else "最新"
@@ -4378,7 +4381,7 @@ def main():
     QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps, True)
 
     app = QApplication(sys.argv)
-    app.setFont(QFont("Microsoft YaHei", 10))
+    app.setFont(app_font(10))
     app.setStyleSheet(THEME)
 
     window = PreviewWindow()

@@ -1,4 +1,5 @@
 """启动引导页与中文 GUI 故障诊断对话框。"""
+from core.theme import palette_text
 
 import datetime
 import os
@@ -21,7 +22,7 @@ from PyQt5.QtWidgets import (
     QVBoxLayout,
 )
 
-APP_BUILD_TAG = "2026.12.27-R19"
+APP_BUILD_TAG = "2026.12.27-R20"
 
 
 def get_startup_log_path() -> Path:
@@ -60,53 +61,53 @@ class StartupSplash(QFrame):
         super().__init__(parent, Qt.SplashScreen | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
         self.setObjectName("startupSplash")
         self.setFixedSize(468, 156)
-        self.setStyleSheet("""
+        self.setStyleSheet(palette_text("""
             QFrame#startupSplash {
-                background-color: #FFFFFF;
-                border: 1px solid #CBD5E1;
+                background-color: @white@;
+                border: 1px solid @border@;
                 border-radius: 10px;
-                font-family: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", sans-serif;
+                font-family:Source Han Sans CN;
             }
             QLabel#splashTitle {
-                color: #0F172A;
+                color: @carbon@;
                 font-size: 20px;
-                font-weight: 700;
+                font-weight:bold;
             }
             QLabel#splashBadge {
-                color: #1D4ED8;
-                background-color: #EFF6FF;
-                border: 1px solid #BFDBFE;
+                color: @carbon@;
+                background-color: @attention_bg@;
+                border: 1px solid @attention_edge@;
                 border-radius: 4px;
                 padding: 2px 8px;
                 font-size: 11px;
-                font-weight: 600;
+                font-weight:bold;
             }
             QLabel#splashSub {
-                color: #64748B;
+                color: @muted@;
                 font-size: 12px;
             }
             QLabel#splashStatus {
-                color: #334155;
+                color: @carbon@;
                 font-size: 12px;
-                font-weight: 500;
+                font-weight:bold;
             }
             QLabel#splashBuild {
-                color: #94A3B8;
-                font-family: "Cascadia Mono", "Consolas", monospace;
+                color: @dim@;
+                font-family:Source Han Sans CN;
                 font-size: 11px;
             }
             QProgressBar {
-                background-color: #E2E8F0;
+                background-color: @border@;
                 border: none;
                 border-radius: 2px;
                 max-height: 4px;
                 min-height: 4px;
             }
             QProgressBar::chunk {
-                background-color: #1D4ED8;
+                background-color: @carbon@;
                 border-radius: 2px;
             }
-        """)
+        """))
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(22, 18, 22, 16)
@@ -168,58 +169,58 @@ class StartupErrorDialog(QDialog):
         self.setWindowTitle(title)
         self.setMinimumSize(560, 260)
         self.resize(620, 280)
-        self.setStyleSheet("""
+        self.setStyleSheet(palette_text("""
             QDialog {
-                background-color: #FFFFFF;
-                font-family: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", sans-serif;
+                background-color: @white@;
+                font-family:Source Han Sans CN;
             }
             QLabel#errTitle {
-                color: #991B1B;
+                color: @attention@;
                 font-size: 16px;
-                font-weight: 700;
+                font-weight:bold;
             }
             QLabel#errSummary {
-                color: #1E293B;
+                color: @carbon@;
                 font-size: 13px;
             }
             QLabel#errPath {
-                color: #475569;
-                font-family: "Cascadia Mono", "Consolas", monospace;
+                color: @secondary@;
+                font-family:Source Han Sans CN;
                 font-size: 11px;
-                background-color: #F8FAFC;
-                border: 1px solid #E2E8F0;
+                background-color: @paper@;
+                border: 1px solid @border@;
                 border-radius: 6px;
                 padding: 6px 10px;
             }
             QTextEdit {
-                background-color: #F8FAFC;
-                border: 1px solid #CBD5E1;
+                background-color: @paper@;
+                border: 1px solid @border@;
                 border-radius: 6px;
-                color: #0F172A;
-                font-family: "Cascadia Mono", "Consolas", monospace;
+                color: @carbon@;
+                font-family:Source Han Sans CN;
                 font-size: 11px;
                 padding: 8px;
             }
             QPushButton#openLogBtn {
-                background-color: #1D4ED8;
-                color: #FFFFFF;
-                border: 1px solid #1D4ED8;
+                background-color: @carbon@;
+                color: @white@;
+                border: 1px solid @carbon@;
                 border-radius: 6px;
                 padding: 6px 16px;
                 font-size: 13px;
-                font-weight: 600;
+                font-weight:bold;
             }
-            QPushButton#openLogBtn:hover { background-color: #1E40AF; }
+            QPushButton#openLogBtn:hover { background-color: @primary_hover@; }
             QPushButton#closeBtn {
-                background-color: #FFFFFF;
-                color: #0F172A;
-                border: 1px solid #CBD5E1;
+                background-color: @white@;
+                color: @carbon@;
+                border: 1px solid @border@;
                 border-radius: 6px;
                 padding: 6px 16px;
                 font-size: 13px;
             }
-            QPushButton#closeBtn:hover { background-color: #F8FAFC; }
-        """)
+            QPushButton#closeBtn:hover { background-color: @paper@; }
+        """))
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(22, 20, 22, 18)

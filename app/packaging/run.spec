@@ -5,7 +5,7 @@ a = Analysis(
     ['run.py'],
     pathex=[],
     binaries=[],
-    datas=[],
+    datas=[('packaging/fonts', 'packaging/fonts')],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},

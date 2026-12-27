@@ -2,22 +2,22 @@
   <title>驻波检测 · 声速测量</title>
   <defs>
     <linearGradient id="ink" x1="0" y1="0" x2="0.9" y2="1">
-      <stop stop-color="#154461"/><stop offset="1" stop-color="#071b34"/>
+      <stop stop-color="#242424"/><stop offset="1" stop-color="#111111"/>
     </linearGradient>
     <linearGradient id="signal" x1="0" y1="0" x2="1" y2="0">
-      <stop stop-color="#27cbbb"/><stop offset="1" stop-color="#75ffda"/>
+      <stop stop-color="#D53740"/><stop offset="1" stop-color="#D53740"/>
     </linearGradient>
   </defs>
-  <rect x="2" y="2" width="92" height="92" rx="23" fill="url(#ink)" stroke="#398698" stroke-width="2"/>
+  <rect x="2" y="2" width="92" height="92" rx="23" fill="url(#ink)" stroke="#5B5B5B" stroke-width="2"/>
   <g fill="none" stroke-linecap="round" stroke-linejoin="round">
     <!-- Two opposed standing-wave envelopes, sampled at the three nodes. -->
     <path d="M15 48 C26 79 36 79 48 48 S70 17 81 48" stroke="url(#signal)" stroke-width="8"/>
-    <path d="M15 48 C26 17 36 17 48 48 S70 79 81 48" stroke="#f0fcff" stroke-width="8"/>
-    <g id="sensors" stroke="#56f1cd" stroke-width="3.5">
+    <path d="M15 48 C26 17 36 17 48 48 S70 79 81 48" stroke="#EAEAEA" stroke-width="8"/>
+    <g id="sensors" stroke="#D53740" stroke-width="3.5">
       <path d="M15 35 V61 M81 35 V61 M48 48 L64 25 L81 48"/>
     </g>
   </g>
-  <g fill="#72ffda" stroke="#0c2943" stroke-width="3">
+  <g fill="#D53740" stroke="#111111" stroke-width="3">
     <circle cx="15" cy="48" r="6.5"/><circle cx="81" cy="48" r="6.5"/>
     <circle cx="48" cy="48" r="7.5" fill="#ffffff"/>
     <circle cx="64" cy="25" r="6.5"/>

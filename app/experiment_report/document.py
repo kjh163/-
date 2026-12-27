@@ -1,4 +1,5 @@
 """同一份报告内容供 Qt 预览、HTML、Markdown 和文本导出。"""
+from core.theme import palette_text, app_font, FONT_FAMILY, FONT_WEB_PATH, FONT_LICENSE_PATH
 from html import escape
 from functools import lru_cache
 
@@ -16,24 +17,24 @@ def chart(points):
     if y0 == y1:
         y0, y1 = y0 - 1, y1 + 1
     img = QImage(1240, 330, QImage.Format_RGB32)
-    img.fill(QColor("#fffaf2"))
+    img.fill(QColor(palette_text("@surface@")))
     p = QPainter(img)
     p.scale(2, 2)
     p.setRenderHint(QPainter.Antialiasing)
-    font = QFont("Segoe UI")
+    font = app_font()
     font.setPixelSize(12)
     p.setFont(font)
     for i in range(5):
         x, y = 54 + 134*i, 17 + 29*i
-        p.setPen(QColor("#e7dece"))
+        p.setPen(QColor(palette_text("@border_soft@")))
         p.drawLine(54, y, 590, y)
-        p.setPen(QColor("#5a5147"))
+        p.setPen(QColor(palette_text("@muted@")))
         p.drawText(1, y-9, 48, 18, Qt.AlignRight | Qt.AlignVCenter, f"{y1-i*(y1-y0)/4:.1f}")
         p.drawText(x-28, 139, 56, 20, Qt.AlignCenter, f"{x0+i*(x1-x0)/4:.2f}")
     line = QPolygonF([QPointF(54 + 536*(x-x0)/(x1-x0), 17 + 116*(y1-y)/(y1-y0)) for x,y in points])
-    p.setPen(QPen(QColor("#087970"), 1.8))
+    p.setPen(QPen(QColor(palette_text("@signal@")), 1.8))
     p.drawPolyline(line)
-    p.setPen(QPen(QColor("#145651"), 3, Qt.SolidLine, Qt.RoundCap))
+    p.setPen(QPen(QColor(palette_text("@carbon@")), 3, Qt.SolidLine, Qt.RoundCap))
     p.drawPoints(line)
     p.end()
     buf = QBuffer()
@@ -169,12 +170,37 @@ def report(r):
                 yield "p", "同温度、频率和来源的独立重复测量，均值标准不确定度 uA = s(v) / √n。与单次仪器分量分列。"
             if len(valid) > 1:
                 yield "p", "比较时固定另一个条件并核对来源。温度和频率同时变化的差异不能归因于单一因素。"
-    yield "h", "附录　·　当前数据原表"
+    yield ("appendix" if len(r["rows"]) >= 90 else "h"), "附录　·　当前数据原表"
     if r["rows"]:
         yield "raw", [["序号","位置 / cm" if r["group"] else "相对距离 / cm","声压 / dB","备注"],
                         *[[str(i), x, y, note or "—"] for i,(x,y,note) in enumerate(r["rows"],1)]]
     else:
         yield "p", "未记录"
+
+
+
+def compact_raw(data):
+    """原始点按连续序号分组，各组自上而下排列；有备注保留备注列。
+
+    不抽样、不截断、不改写原始记录。None 仅用于分组尾部补齐的空格。
+    """
+    header, *records = data
+    has_notes = any(row[3] != "—" for row in records)
+    columns = 4 if has_notes else 3
+    lanes = 2 if has_notes else 3
+    packed = [header[:columns] * lanes]
+    height = (len(records) + lanes - 1) // lanes
+    for row_index in range(height):
+        row = []
+        for lane in range(lanes):
+            index = lane * height + row_index
+            row.extend(records[index][:columns] if index < len(records) else [None] * columns)
+        packed.append(row)
+    widths = (7, 13, 10, 20) * lanes if has_notes else (7, 14, 12) * lanes
+    caption = f"完整保留 {len(records)} 个原始数据点；每组按序号从上到下阅读，再看右侧下一组。"
+    if not has_notes:
+        caption += "全部数据点均无备注。"
+    return packed, widths, columns, caption
 
 
 def render(blocks, kind="html"):
@@ -188,71 +214,86 @@ def render(blocks, kind="html"):
             return escape(text).replace("|","&#124;").replace("\n","<br>").replace("[","&#91;").replace("*","&#42;").replace("\x60","&#96;")
         return text
     if html:
-        out.append("""<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
+        out.append(palette_text("""<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
         <meta name="viewport" content="width=device-width,initial-scale=1">
         <title>声速测量实验报告</title><style>
-        body{margin:0;color:#2c2923;background:#fffcf6;font:15px "Microsoft YaHei",sans-serif;line-height:120%}
-        h1,h2{color:#20282d;margin:16px 0 6px;font-size:17px;break-after:avoid}
+        body{margin:0;color:@carbon@;background:@surface@;font:bold 15px Source Han Sans CN,sans-serif;line-height:120%}
+        h1,h2{color:@carbon@;margin:16px 0 6px;font-size:17px;break-after:avoid}
         h1{font-size:24px;margin-top:0} p{margin:6px 0;overflow-wrap:anywhere}
-        .identity{margin:2px 0}.identity,.caption{font-size:14px;color:#60594e}
-        .lead{font-size:17px;font-weight:bold;color:#09685f;break-after:avoid}
-        .formula{color:#135d56;font-size:16px;font-weight:bold;margin:4px 0;break-inside:avoid}
+        .identity{margin:2px 0}.identity,.caption{font-size:14px;color:@muted@}
+        .lead{font-size:17px;font-weight:bold;color:@carbon@;break-after:avoid}
+        .formula{color:@carbon@;font-size:16px;font-weight:bold;margin:4px 0;break-inside:avoid}
         table{line-height:120%;border-collapse:collapse;margin:6px 0;font-variant-numeric:tabular-nums}
-        td,th{border-bottom:1px solid #e4dccd;vertical-align:middle;overflow-wrap:anywhere;text-align:center}
-        th{color:#155e57} .scores td,.scores th,.metrics td,.raw td:last-child,.raw th:last-child{text-align:left}
-        .metrics strong{font-size:21px;color:#095b54}
+        td,th{border-bottom:1px solid @border_soft@;vertical-align:middle;overflow-wrap:anywhere;text-align:center}
+        th{color:@carbon@} .scores td,.scores th,.metrics td,.raw td.note,.raw th.note{text-align:left}
+        .metrics strong{font-size:21px;color:@carbon@}
+        .raw td,.raw th{padding:2px 3px;font-size:13px;line-height:115%}
+        .raw .group-start{border-left:1px solid @border@}
         .caption,thead{break-after:avoid} thead{display:table-header-group}
         img{max-width:100%;height:auto} tr,img,.metrics{break-inside:avoid}
         @media screen{
-          html{background:#f4efe6} body{max-width:960px;margin:20px auto;padding:28px 4%;
-          border-top:6px solid #20282d;border-radius:10px}
-          table{width:100%} .formula{border-left:3px solid #0f766e;padding-left:12px}
+          html{background:@paper@} body{max-width:960px;margin:20px auto;padding:28px 4%;
+          border-top:6px solid @carbon@;border-radius:10px}
+          table{width:100%} .formula{border-left:3px solid @carbon@;padding-left:12px}
         }
         @media print{
           body{background:white;font-size:10pt;line-height:1.45;print-color-adjust:exact}
-          h1{font-size:18pt;border-bottom:2pt solid #20282d;padding-bottom:5pt}
-          h2{font-size:12pt;margin:9pt 0 4pt} p{margin:3pt 0;orphans:2;widows:2}
+          h1{font-size:18pt;border-bottom:2pt solid @carbon@;padding-bottom:5pt}
+          h2{font-size:12pt;margin:9pt 0 4pt} h2.appendix{break-before:page;margin-top:0} p{margin:3pt 0;orphans:2;widows:2}
           .identity,.caption{font-size:9pt} .lead,.formula{font-size:11pt}
           table{width:100%;font-size:9.5pt;line-height:1.45} td,th{padding:4pt}
           .metrics td{padding:7pt} .metrics strong{font-size:15pt}
-          .raw td{padding:3pt} .archive{break-inside:avoid} .archive + .archive{break-before:avoid}
+          .raw td,.raw th{font-size:9pt;line-height:1.2;padding:1.6pt 2pt} .archive{break-inside:avoid} .archive + .archive{break-before:avoid}
           .scores td{padding:8pt 4pt}
         }
         @page{size:A4 portrait;margin:15mm 16mm 17mm;
-          @bottom-left{content:"声速测量实验报告";font:9pt "Microsoft YaHei";color:#60594e}
-          @bottom-right{content:counter(page)" / "counter(pages);font:9pt Arial;color:#60594e}}
-        </style></head><body>""")
+          @bottom-left{content:"声速测量实验报告";font:bold 9pt Source Han Sans CN;color:@muted@}
+          @bottom-right{content:counter(page)" / "counter(pages);font:bold 9pt Source Han Sans CN;color:@muted@}}
+        </style></head><body>"""))
     for tag, data in blocks:
         if tag == "metrics":
             if html:
                 out.append('<table class="metrics" width="98%" cellspacing="0" cellpadding="10"><tr>'+''.join(
                     f'<td bgcolor="{color}" width="33%">{a}<br><strong>{b}</strong></td>'
-                    for (a,b), color in zip(data, ("#dcefe8","#f4efe5","#f4efe5")))+'</tr></table>')
+                    for (a,b), color in zip(data, (palette_text("@selection@"),palette_text("@paper@"),palette_text("@paper@"))))+'</tr></table>')
             else:
                 out.append("　　".join(a+" "+b for a,b in data))
         elif tag in ("table","scores","archive","raw"):
+            raw_columns = None
+            if tag == "raw":
+                data, widths, raw_columns, caption = compact_raw(data)
+                out.append(f'<p class="caption">{safe(caption)}</p>' if html else caption)
             if html:
-                widths = {"scores":(23,43,34), "raw":(12,26,22,40), "archive":(16,22,10,10,10,10,10,10)}.get(tag)
-                out.append(f'<table class="{tag}" width="98%" cellspacing="0" cellpadding="6"><thead>')
+                if tag != "raw":
+                    widths = {"scores":(23,43,34), "archive":(16,22,10,10,10,10,10,10)}.get(tag)
+                padding = 2 if tag == "raw" else 6
+                out.append(f'<table class="{tag}" width="98%" cellspacing="0" cellpadding="{padding}"><thead>')
                 for i,row in enumerate(data):
                     t = "td" if i else "th"
-                    color = "#e4f0eb" if not i else "#fffcf6" if i%2 else "#f6f2ea"
-                    cells = list(map(safe,row))
+                    color = palette_text("@hover@") if not i else palette_text("@surface@") if i%2 else palette_text("@paper@")
+                    cells = ["" if tag == "raw" and cell is None else safe(cell) for cell in row]
                     if tag == "scores":
                         if i:
                             evidence = cells[2].replace("　✓ ", "<br>✓ ").replace("　× ", "<br>× ")
-                            evidence = evidence.replace("✓ ", '<b style="color:#09685f">✓</b> ').replace("× ", '<b style="color:#994816">×</b> ')
+                            evidence = evidence.replace("✓ ", palette_text('<b style="color:@carbon@">✓</b> ')).replace("× ", palette_text('<b style="color:@attention@">×</b> '))
                             cells = [f"<b>{cells[0]}</b><br>{cells[1]}", evidence, cells[3]]
                         else:
                             cells = ["项目 · 得分 / 满分", cells[2], cells[3]]
                     out.append(f'<tr bgcolor="{color}">')
                     for j,cell in enumerate(cells):
                         width = f' width="{widths[j]}%"' if widths and not i else ""
-                        out.append(f'<{t}{width}>{cell}</{t}>')
+                        classes = []
+                        if tag == "raw":
+                            if j and j % raw_columns == 0:
+                                classes.append("group-start")
+                            if raw_columns == 4 and j % raw_columns == 3:
+                                classes.append("note")
+                        css_class = f' class="{" ".join(classes)}"' if classes else ""
+                        out.append(f'<{t}{width}{css_class}>{cell}</{t}>')
                     out.append("</tr>" if i else "</tr></thead><tbody>")
                 out.append("</tbody></table>")
             else:
-                lines = ["| "+" | ".join(safe(x) for x in row)+" |" for row in data]
+                lines = ["| "+" | ".join("" if tag == "raw" and x is None else safe(x) for x in row)+" |" for row in data]
                 if md:
                     lines.insert(1,"|"+ "---|" * len(data[0]))
                 out.append("\n".join(lines))
@@ -265,10 +306,27 @@ def render(blocks, kind="html"):
             else:
                 out.append(caption + "（文本版见表中坐标）")
         elif html:
-            t = {"title":"h1","h":"h2"}.get(tag,"p")
+            t = {"title":"h1","h":"h2","appendix":"h2"}.get(tag,"p")
             out.append(f'<{t} class="{tag}">{safe(data)}</{t}>')
         else:
-            out.append(({"title":"# ","h":"## "}.get(tag,"") if md else "") + safe(data))
+            out.append(({"title":"# ","h":"## ","appendix":"## "}.get(tag,"") if md else "") + safe(data))
     if html:
         out.append("</body></html>")
     return ("\n" if html else "\n\n").join(out)
+
+
+@lru_cache(maxsize=1)
+def _embedded_font_header():
+    """Compute the portable font header once, only when exporting HTML."""
+    import base64
+    font_data = base64.b64encode(FONT_WEB_PATH.read_bytes()).decode("ascii")
+    license_text = FONT_LICENSE_PATH.read_text(encoding="utf-8")
+    face = ('@font-face{font-family:"' + FONT_FAMILY + '";font-style:normal;font-weight:700;'
+            'src:url(data:font/woff2;base64,' + font_data + ') format("woff2");}')
+    # License is included in the exported file, not an extra printed page.
+    return "<!-- " + license_text.replace("--", "—") + " --><style>" + face
+
+
+def embed_report_font(html_text):
+    """Embed the complete OFL face for portable HTML, never in Qt preview."""
+    return html_text.replace("<style>", _embedded_font_header(), 1)

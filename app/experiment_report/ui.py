@@ -2,6 +2,7 @@
 实验报告模块 UI
 提供学生信息、实验原理、器材认识、实验数据、实验结果、实验结论的填写与导出功能
 """
+from core.theme import palette_text
 
 from itertools import zip_longest
 from pathlib import Path
@@ -9,7 +10,7 @@ from pathlib import Path
 from PyQt5.QtWidgets import QSpinBox, QTextBrowser, QDialogButtonBox, QStyledItemDelegate
 from core.ui_utils import FormDialog, NotesEdit, app_icon
 from .rubric import DEFAULT, NAMES, calculate, evaluate
-from .document import render, overview, grading, report
+from .document import render, overview, grading, report, embed_report_font
 from PyQt5.QtWidgets import (
     QApplication, QVBoxLayout, QHBoxLayout, QTabWidget, QWidget,
     QGroupBox, QLabel, QLineEdit, QTextEdit, QPushButton,
@@ -31,62 +32,62 @@ def _apply_adaptive_size(dlg, **kwargs):
     return apply_adaptive_size(dlg, **kwargs)
 
 # ── 报告主题 ──
-REPORT_STYLE = """
-QDialog, QScrollArea, QWidget#reportPage { background:#F4EFE6; }
+REPORT_STYLE = palette_text("""
+QDialog, QScrollArea, QWidget#reportPage { background:@paper@; }
 QDialog, QLabel, QCheckBox, QLineEdit, QComboBox, QDateEdit, QSpinBox, QTextEdit, QTableWidget, QPushButton {
-    color:#29261F; font:14px "Microsoft YaHei"; selection-background-color:#CDEBE5; selection-color:#103F3B;
+    color:@carbon@; font:bold 14px Source Han Sans CN; selection-background-color:@selection@; selection-color:@carbon@;
 }
-QFrame#reportHead { background:#20282D; border-radius:8px; }
-QFrame#reportHead QLabel { color:#FFFCF6; background:transparent; }
-QLabel#reportTitle { font-size:19px; font-weight:600; }
-QLabel#reportHint { color:#60594E; }
-QTabWidget::pane { background:#FFFCF6; border:1px solid #DED4C3; border-radius:8px; }
-QTabBar { font:600 15px "Microsoft YaHei"; }
+QFrame#reportHead { background:@carbon@; border-radius:8px; }
+QFrame#reportHead QLabel { color:@surface@; background:transparent; }
+QLabel#reportTitle { font-size:19px; font-weight:bold; }
+QLabel#reportHint { color:@muted@; }
+QTabWidget::pane { background:@surface@; border:1px solid @border@; border-radius:8px; }
+QTabBar { font:bold 15px Source Han Sans CN; }
 QTabBar::tab {
-    padding:10px 24px; margin-right:6px; color:#514C42;
+    padding:10px 24px; margin-right:6px; color:@secondary@;
     min-height:22px; border-bottom:3px solid transparent;
 }
 QTabBar::scroller { width:64px; }
-QTabBar QToolButton { background:#F4EFE6; border:1px solid #DED4C3; border-radius:5px; }
-QTabBar::tab:hover { color:#0F766E; background:#FBF8F1; }
-QTabBar::tab:selected { color:#09685F; border-bottom:3px solid #0F766E; }
+QTabBar QToolButton { background:@paper@; border:1px solid @border@; border-radius:5px; }
+QTabBar::tab:hover { color:@carbon@; background:@paper@; }
+QTabBar::tab:selected { color:@carbon@; border-bottom:3px solid @signal@; }
 QGroupBox {
-    background:#FFFCF6; border:1px solid #DED4C3; border-radius:8px;
-    padding:20px 6px 4px; font:600 15px "Microsoft YaHei"; color:#20282D;
+    background:@surface@; border:1px solid @border@; border-radius:8px;
+    padding:20px 6px 4px; font:bold 15px Source Han Sans CN; color:@carbon@;
 }
-QGroupBox::title { subcontrol-origin:padding; subcontrol-position:top left; left:18px; top:9px; padding:0; color:#20282D; background:#FFFCF6; font-size:15px; }
+QGroupBox::title { subcontrol-origin:padding; subcontrol-position:top left; left:18px; top:9px; padding:0; color:@carbon@; background:@surface@; font-size:15px; }
 QLineEdit, QComboBox, QDateEdit, QSpinBox, QTextEdit {
-    background:#FFFEFB; border:1px solid #D4CBBC; border-radius:6px; padding:5px 8px;
+    background:@field@; border:1px solid @border@; border-radius:6px; padding:5px 8px;
 }
 QLineEdit, QComboBox, QDateEdit, QSpinBox { min-height:22px; }
-QLineEdit:focus, QComboBox:focus, QDateEdit:focus, QSpinBox:focus, QTextEdit:focus { border-color:#0F766E; }
-QLineEdit:read-only { background:#F6F2E9; color:#155F59; }
-QComboBox::drop-down { background:#F6F2E9; border-left:1px solid #DED4C3; }
-QComboBox QAbstractItemView { background:#FFFCF6; color:#29261F; selection-background-color:#DDEFEA; selection-color:#164E48; }
+QLineEdit:focus, QComboBox:focus, QDateEdit:focus, QSpinBox:focus, QTextEdit:focus { border-color:@carbon@; }
+QLineEdit:read-only { background:@paper@; color:@carbon@; }
+QComboBox::drop-down { background:@paper@; border-left:1px solid @border@; }
+QComboBox QAbstractItemView { background:@surface@; color:@carbon@; selection-background-color:@selection@; selection-color:@carbon@; }
 QTextEdit { padding:10px; }
-QTextBrowser { background:#FFFCF6; border:0; padding:10px 16px; }
+QTextBrowser { background:@surface@; border:0; padding:10px 16px; }
 QTableWidget {
-    background:#FFFEFB; alternate-background-color:#F8F5EE; border:1px solid #DED4C3;
-    border-radius:5px; gridline-color:#E9E2D5;
+    background:@field@; alternate-background-color:@light_gray@; border:1px solid @border@;
+    border-radius:5px; gridline-color:@border_soft@;
 }
 QTableWidget::item { padding:2px 6px; }
 QHeaderView::section {
-    background:#E5F0EB; color:#145E57; font:600 14px "Microsoft YaHei";
-    border:none; border-bottom:1px solid #CBDDD7; padding:7px;
+    background:@hover@; color:@carbon@; font:bold 14px Source Han Sans CN;
+    border:none; border-bottom:1px solid @border@; padding:7px;
 }
 QPushButton {
-    background:#FFFCF6; border:1px solid #D4CBBC; border-radius:6px; padding:4px 14px;
+    background:@surface@; border:1px solid @border@; border-radius:6px; padding:4px 14px;
     min-height:30px; min-width:58px;
 }
-QPushButton:hover, QPushButton:focus { background:#EBF5F0; border-color:#0F766E; color:#095F58; }
-QPushButton#primary { background:#0F766E; border-color:#0F766E; color:white; font-weight:600; min-width:76px; }
-QPushButton#primary:hover, QPushButton#primary:focus { background:#095B54; border-color:#064641; }
-QPushButton:disabled, QPushButton#primary:disabled { background:#EAE6DD; color:#79746A; border-color:#DED4C3; }
-QScrollBar:vertical { background:#F6F2E9; width:10px; margin:0; }
-QScrollBar::handle:vertical { background:#C8C1B3; min-height:26px; border-radius:5px; }
+QPushButton:hover, QPushButton:focus { background:@hover@; border-color:@carbon@; color:@secondary@; }
+QPushButton#primary { background:@carbon@; border-color:@carbon@; color:white; font-weight:bold; min-width:76px; }
+QPushButton#primary:hover, QPushButton#primary:focus { background:@carbon@; border-color:@carbon@; }
+QPushButton:disabled, QPushButton#primary:disabled { background:@disabled@; color:@muted@; border-color:@border@; }
+QScrollBar:vertical { background:@paper@; width:10px; margin:0; }
+QScrollBar::handle:vertical { background:@border_dark@; min-height:26px; border-radius:5px; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height:0; }
 QCheckBox::indicator { width:16px; height:16px; }
-"""
+""")
 
 
 class ReportTabBar(QTabBar):
@@ -288,7 +289,7 @@ class ExperimentReportDialog(FormDialog):
         for combo in (self.selector, self.principle_presets):
             arrow = QLabel("▾")
             arrow.setAttribute(Qt.WA_TransparentForMouseEvents)
-            arrow.setStyleSheet("color:#145E57;background:transparent")
+            arrow.setStyleSheet(palette_text("color:@carbon@;background:transparent"))
             drop = QHBoxLayout(combo)
             drop.setContentsMargins(0, 0, 6, 0)
             drop.addWidget(arrow, 0, Qt.AlignRight | Qt.AlignVCenter)
@@ -832,7 +833,7 @@ class ExperimentReportDialog(FormDialog):
         form.setContentsMargins(22, 18, 22, 18)
         form.setSpacing(12)
         title = QLabel("本份报告的评分权重")
-        title.setStyleSheet("font-size:17px;font-weight:600;color:#145E57")
+        title.setStyleSheet(palette_text("font-size:17px;font-weight:bold;color:@carbon@"))
         form.addRow(title)
         fields = []
         for label, value in zip(NAMES, self.weights):
@@ -941,7 +942,10 @@ class ExperimentReportDialog(FormDialog):
         if target.suffix.lower() not in filters.values():
             target = Path(path + filters.get(selected, ".html"))
         try:
-            target.write_text(self._generate_report_content(target), encoding="utf-8")
+            content = self._generate_report_content(target)
+            if target.suffix.lower() == ".html":
+                content = embed_report_font(content)
+            target.write_text(content, encoding="utf-8")
         except OSError as exc:
             QMessageBox.warning(self, "导出失败", str(exc))
             return

@@ -8,6 +8,7 @@ from pathlib import Path
 from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QIcon
 from PyQt5.QtWidgets import QApplication, QDialog, QPushButton, QTextEdit
+from core.theme import app_font
 
 
 def app_icon():
@@ -16,6 +17,10 @@ def app_icon():
 
 class FormDialog(QDialog):
     """回车只激活有焦点的按钮，不让单行输入触发默认按钮。"""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFont(app_font(11))
 
     def keyPressEvent(self, event):
         if event.key() in (Qt.Key_Return, Qt.Key_Enter):

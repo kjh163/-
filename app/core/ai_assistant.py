@@ -8,6 +8,7 @@
 """
 
 from __future__ import annotations
+from core.theme import palette_text
 
 import html
 import re
@@ -16,8 +17,8 @@ import time
 from queue import Empty, SimpleQueue
 from typing import Any, Dict, List, Optional
 
-from PyQt5.QtCore import Qt, QObject, QTimer, pyqtSignal
-from PyQt5.QtGui import QColor, QTextCursor
+from PyQt5.QtCore import Qt, QObject, QPointF, QTimer, pyqtSignal
+from PyQt5.QtGui import QColor, QPainter, QPolygonF, QTextCursor
 from PyQt5.QtWidgets import (
     QApplication,
     QHeaderView,
@@ -34,6 +35,9 @@ from PyQt5.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
+    QStyle,
+    QStyleOptionComboBox,
+    QStyleOptionSpinBox,
     QTableWidget,
     QTableWidgetItem,
     QTextBrowser,
@@ -190,66 +194,138 @@ class _ChatInput(QPlainTextEdit):
 # ────────────────────────────────────────────────────────────────
 # 设置对话框
 # ────────────────────────────────────────────────────────────────
+def _draw_settings_arrow(widget, rect, up=False):
+    """Keep arrows visible with the warm QSS on native Windows and HiDPI."""
+    if rect.isEmpty():
+        return
+    x, y = rect.center().x(), rect.center().y()
+    shift = -1 if up else 1
+    poly = QPolygonF([
+        QPointF(x-4, y-shift*2), QPointF(x+4, y-shift*2),
+        QPointF(x, y+shift*2),
+    ])
+    painter = QPainter(widget)
+    painter.setRenderHint(QPainter.Antialiasing)
+    painter.setPen(Qt.NoPen)
+    painter.setBrush(QColor(palette_text("@secondary@") if widget.isEnabled() else palette_text("@border_dark@")))
+    painter.drawPolygon(poly)
+    painter.end()
+
+
+class _SettingsCombo(QComboBox):
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        opt = QStyleOptionComboBox()
+        self.initStyleOption(opt)
+        rect = self.style().subControlRect(QStyle.CC_ComboBox, opt, QStyle.SC_ComboBoxArrow, self)
+        _draw_settings_arrow(self, rect)
+
+
+class _SettingsSpin(QDoubleSpinBox):
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        opt = QStyleOptionSpinBox()
+        self.initStyleOption(opt)
+        for sub, up in ((QStyle.SC_SpinBoxUp, True), (QStyle.SC_SpinBoxDown, False)):
+            rect = self.style().subControlRect(QStyle.CC_SpinBox, opt, sub, self)
+            _draw_settings_arrow(self, rect, up=up)
+
+
 class AISettingsDialog(FormDialog):
     def __init__(self, config: DeepSeekConfig, parent: Optional[QWidget] = None):
         super().__init__(parent)
         from PyQt5.QtWidgets import QScrollArea, QSizePolicy
 
+        self.setObjectName("aiSettings")
         self.setWindowTitle("AI 设置 · DeepSeek")
-        self.setMinimumSize(480, 420)
         screen = self.screen().availableGeometry() if self.screen() is not None else None
-        max_w = 560 if screen is None else max(480, screen.width() - 48)
-        max_h = 620 if screen is None else max(420, screen.height() - 80)
-        self.resize(min(560, max_w), min(620, max_h))
+        max_w = 620 if screen is None else max(380, screen.width() - 48)
+        max_h = 490 if screen is None else max(360, screen.height() - 80)
+        self.setMinimumSize(min(430, max_w), min(390, max_h))
+        self.resize(min(620, max_w), min(490, max_h))
         self._config = config
         self._worker: Optional[DeepSeekWorker] = None
         self.result_config: Optional[DeepSeekConfig] = None
-        self.setStyleSheet(
-            """
-            QDialog {
-                background: #F5F7FB;
-                color: #162033;
-                font-family: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", sans-serif;
-                font-size: 13px;
+        self.setStyleSheet(palette_text("""
+            QDialog#aiSettings {
+                background:@paper@; color:@carbon@;
+                font-family:Source Han Sans CN;
+                font-size:13px;
             }
-            QLabel { color: #162033; font-size: 13px; }
-            QLabel#settingsTitle { color: #162033; font-size: 20px; font-weight: 700; }
-            QLabel#fieldLabel { color: #162033; font-size: 13px; font-weight: 700; }
-            QLabel#settingsTip {
-                color: #243044; font-size: 13px;
-                background: #FFFFFF; border: 1px solid #D7DEE8; border-radius: 8px;
-                padding: 8px 10px;
+            QLabel { color:@carbon@; font-size:13px; }
+            QFrame#settingsHeader {
+                background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 @carbon@,stop:1 @dark_panel@);
+                border:none; border-radius:8px;
             }
-            QScrollArea#settingsScroll { background: transparent; border: none; }
-            QScrollArea#settingsScroll > QWidget > QWidget { background: transparent; }
-            QLabel#settingsLink { color: #245BDB; font-size: 13px; }
+            QLabel#settingsTitle { color:@on_dark@; font-size:18px; font-weight:bold; }
+            QLabel#settingsSubtitle { color:@on_dark_muted@; font-size:13px; }
+            QFrame#settingsFields { background:@surface@; border:none; border-radius:8px; }
+            QLabel#sectionTitle { color:@carbon@; font-size:14px; font-weight:bold; }
+            QLabel#fieldLabel { color:@carbon@; font-size:13px; font-weight:bold; }
+            QLabel#settingsTip { color:@secondary@; font-size:12px; }
+            QLabel#settingsLink { color:@carbon@; font-size:12px; }
+            QScrollArea#settingsScroll { background:transparent; border:none; }
+            QScrollArea#settingsScroll > QWidget > QWidget { background:transparent; }
             QLineEdit, QComboBox, QDoubleSpinBox {
-                background: #FFFFFF; color: #162033;
-                border: 1px solid #C5D0DE; border-radius: 6px;
-                padding: 8px 10px; font-size: 13px; min-height: 22px;
+                background:@white@; color:@carbon@;
+                border:1px solid @border@; border-radius:6px;
+                padding:4px 8px; font-size:13px; min-height:24px;
+                selection-background-color:@selection@; selection-color:@carbon@;
             }
-            QLineEdit:focus, QComboBox:focus, QDoubleSpinBox:focus { border-color: #245BDB; }
-            QCheckBox { color: #162033; font-size: 13px; spacing: 6px; }
-            QPushButton#saveBtn {
-                background: #245BDB; color: #FFFFFF; border: none;
-                border-radius: 6px; padding: 8px 18px; font-size: 13px; font-weight: 700;
-                min-width: 88px; min-height: 34px;
+            QLineEdit:hover, QComboBox:hover, QDoubleSpinBox:hover,
+            QLineEdit:focus, QComboBox:focus, QDoubleSpinBox:focus {
+                border-color:@carbon@;
             }
-            QPushButton#saveBtn:hover { background: #1D4BB8; }
-            QPushButton#testBtn, QPushButton#cancelBtn {
-                background: #FFFFFF; color: #162033;
-                border: 1px solid #C5D0DE; border-radius: 6px;
-                padding: 8px 16px; font-size: 13px; min-height: 34px;
+            QComboBox QLineEdit { border:none; background:transparent; padding:0; }
+            QComboBox::drop-down { width:22px; border-left:1px solid @border@;
+                background:@paper@; border-top-right-radius:6px; border-bottom-right-radius:6px; }
+            QComboBox QAbstractItemView { background:@surface@; color:@carbon@;
+                border:1px solid @border@; selection-background-color:@hover@;
+                selection-color:@carbon@; }
+            QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {
+                background:@paper@; border-left:1px solid @border@; width:22px;
             }
-            QPushButton#testBtn:hover, QPushButton#cancelBtn:hover {
-                border-color: #245BDB; color: #245BDB;
+            QDoubleSpinBox::up-button { border-bottom:1px solid @border@; border-top-right-radius:6px; }
+            QDoubleSpinBox::down-button { border-bottom-right-radius:6px; }
+            QComboBox::down-arrow, QDoubleSpinBox::up-arrow, QDoubleSpinBox::down-arrow {
+                image:none;
             }
-            """
-        )
+            QCheckBox { color:@carbon@; font-size:13px; spacing:6px; }
+            QPushButton { background:@surface@; color:@carbon@;
+                border:1px solid @border@; border-radius:6px; font-size:13px;
+                padding:4px 14px; min-height:24px; }
+            QPushButton:hover, QPushButton:focus { background:@paper@; border-color:@carbon@; }
+            QPushButton:pressed { background:@selection@; }
+            QPushButton#saveBtn { background:@carbon@; color:@white@;
+                border:none; font-weight:bold; min-width:82px; }
+            QPushButton#saveBtn:hover, QPushButton#saveBtn:focus { background:@primary_hover@; }
+            QPushButton#saveBtn:pressed { background:@primary_pressed@; }
+            QPushButton#testBtn { color:@carbon@; border-color:@border_dark@; background:@hover@; }
+            QPushButton#testBtn:hover, QPushButton#testBtn:focus { background:@selection@; border-color:@carbon@; }
+            QPushButton:disabled, QPushButton#testBtn:disabled, QPushButton#saveBtn:disabled {
+                color:@secondary@; border-color:@border@; background:@disabled@; }
+            QScrollBar:vertical { background:@paper@; width:8px; border-radius:4px; }
+            QScrollBar::handle:vertical { background:@border_dark@; min-height:24px; border-radius:4px; }
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height:0; }
+            QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background:transparent; }
+        """))
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(20, 16, 20, 14)
-        root.setSpacing(8)
+        root.setContentsMargins(14, 14, 14, 12)
+        root.setSpacing(10)
+
+        header = QFrame()
+        header.setObjectName("settingsHeader")
+        header_layout = QVBoxLayout(header)
+        header_layout.setContentsMargins(14, 10, 14, 10)
+        header_layout.setSpacing(3)
+        title = QLabel("AI 设置")
+        title.setObjectName("settingsTitle")
+        header_layout.addWidget(title)
+        subtitle = QLabel("DeepSeek · 在线问答连接")
+        subtitle.setObjectName("settingsSubtitle")
+        header_layout.addWidget(subtitle)
+        root.addWidget(header)
 
         scroll = QScrollArea()
         scroll.setObjectName("settingsScroll")
@@ -259,42 +335,37 @@ class AISettingsDialog(FormDialog):
         scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         body = QWidget()
         form = QVBoxLayout(body)
-        form.setContentsMargins(0, 0, 4, 0)
-        form.setSpacing(6)
+        form.setContentsMargins(0, 0, 3, 0)
+        form.setSpacing(9)
 
-        title = QLabel("AI 设置")
-        title.setObjectName("settingsTitle")
-        form.addWidget(title)
+        fields = QFrame()
+        fields.setObjectName("settingsFields")
+        grid = QGridLayout(fields)
+        grid.setContentsMargins(14, 12, 14, 12)
+        grid.setHorizontalSpacing(13)
+        grid.setVerticalSpacing(9)
+        grid.setColumnStretch(1, 1)
 
-        tip = QLabel(
-            "API Key 只保存在本机 config/deepseek.json，不会写入日志。"
-            "若已设置环境变量 DEEPSEEK_API_KEY，程序会优先读取环境变量。\n"
-            "“测试连接”只向当前 Base URL 发送一条探测请求，不附带实验读数。"
-            "提问时发送实验阶段和最近八轮对话，不自动附带工作台读数。请勿输入隐私信息。"
-        )
-        tip.setObjectName("settingsTip")
-        tip.setWordWrap(True)
-        tip.setAlignment(Qt.AlignLeft | Qt.AlignTop)
-        tip.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Minimum)
-        tip_width = 560 - 40 - 28
-        tip_text = tip.fontMetrics().boundingRect(
-            0, 0, tip_width, 4000, Qt.TextWordWrap | Qt.AlignLeft, tip.text()
-        )
-        tip.setMinimumHeight(max(tip.heightForWidth(tip_width), tip_text.height()) + 28)
-        form.addWidget(tip)
+        section = QLabel("连接参数")
+        section.setObjectName("sectionTitle")
+        grid.addWidget(section, 0, 0, 1, 2)
+        def field_label(text, buddy, row):
+            label = QLabel(text)
+            label.setObjectName("fieldLabel")
+            label.setBuddy(buddy)
+            grid.addWidget(label, row, 0, Qt.AlignVCenter)
 
-        key_label = QLabel("API Key")
-        key_label.setObjectName("fieldLabel")
-        form.addWidget(key_label)
-        key_row = QHBoxLayout()
-        key_row.setSpacing(8)
         self.key_edit = QLineEdit()
         self.key_edit.setEchoMode(QLineEdit.Password)
+        self.key_edit.setMinimumWidth(0)
         if config.source == "env":
-            self.key_edit.setPlaceholderText(f"已从环境变量读取：{mask_key(config.api_key)}")
+            self.key_edit.setPlaceholderText(f"已从环境变量读取（{mask_key(config.api_key)}）")
         else:
             self.key_edit.setPlaceholderText("sk-...")
             self.key_edit.setText(config.api_key)
+        field_label("API Key", self.key_edit, 1)
+        key_row = QHBoxLayout()
+        key_row.setSpacing(9)
         key_row.addWidget(self.key_edit, 1)
         self.show_key = QCheckBox("显示")
         self.show_key.toggled.connect(
@@ -303,61 +374,78 @@ class AISettingsDialog(FormDialog):
             )
         )
         key_row.addWidget(self.show_key)
-        form.addLayout(key_row)
+        grid.addLayout(key_row, 1, 1)
 
-        url_label = QLabel("Base URL")
-        url_label.setObjectName("fieldLabel")
-        form.addWidget(url_label)
         self.base_edit = QLineEdit(config.base_url or DEFAULT_BASE_URL)
-        form.addWidget(self.base_edit)
+        self.base_edit.setMinimumWidth(0)
+        field_label("Base URL", self.base_edit, 2)
+        grid.addWidget(self.base_edit, 2, 1)
 
-        model_label = QLabel("模型")
-        model_label.setObjectName("fieldLabel")
-        form.addWidget(model_label)
-        self.model_combo = QComboBox()
+        self.model_combo = _SettingsCombo()
         self.model_combo.setEditable(True)
+        self.model_combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.model_combo.setMinimumContentsLength(10)
         for model in SUPPORTED_MODELS:
             self.model_combo.addItem(model)
         if config.model and self.model_combo.findText(config.model) < 0:
             self.model_combo.addItem(config.model)
         self.model_combo.setCurrentText(config.model or DEFAULT_MODEL)
-        form.addWidget(self.model_combo)
+        field_label("模型", self.model_combo, 3)
+        grid.addWidget(self.model_combo, 3, 1)
 
-        timeout_label = QLabel("超时（秒）")
-        timeout_label.setObjectName("fieldLabel")
-        form.addWidget(timeout_label)
-        self.timeout_spin = QDoubleSpinBox()
+        self.timeout_spin = _SettingsSpin()
         self.timeout_spin.setRange(5, 300)
         self.timeout_spin.setValue(config.timeout)
         self.timeout_spin.setDecimals(0)
-        form.addWidget(self.timeout_spin)
+        field_label("超时（秒）", self.timeout_spin, 4)
+        grid.addWidget(self.timeout_spin, 4, 1)
 
         link = QLabel(
-            '<a href="https://platform.deepseek.com/api_keys" style="color:#245BDB;">'
-            "打开 DeepSeek 开放平台获取 API Key</a>"
+            palette_text('<a href="https://platform.deepseek.com/api_keys" style="color:@carbon@;">'
+            '在 DeepSeek 开放平台获取 API Key</a>')
         )
         link.setObjectName("settingsLink")
         link.setOpenExternalLinks(True)
-        form.addWidget(link)
+        link.setWordWrap(True)
+        grid.addWidget(link, 5, 1)
+        form.addWidget(fields)
 
-        self.test_btn = QPushButton("测试连接")
-        self.test_btn.setObjectName("testBtn")
-        self.test_btn.clicked.connect(self._test)
-        form.addWidget(self.test_btn)
-
-        self.status = QLabel("")
-        self.status.setWordWrap(True)
-        self.status.setStyleSheet("font-size: 13px; color: #162033;")
-        form.addWidget(self.status)
+        privacy = QLabel("隐私与数据")
+        privacy.setObjectName("sectionTitle")
+        form.addWidget(privacy)
+        tip = QLabel(
+            "Key 保存在本机 config/deepseek.json，不写日志；"
+            "优先读取 DEEPSEEK_API_KEY 环境变量。\n"
+            "测试只发探测请求；提问发送实验阶段与最近八轮对话，"
+            "不附带工作台读数。请勿输入隐私信息。"
+        )
+        tip.setObjectName("settingsTip")
+        tip.setWordWrap(True)
+        tip.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+        tip.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Minimum)
+        form.addWidget(tip)
         form.addStretch()
-
         scroll.setWidget(body)
         root.addWidget(scroll, 1)
 
+        self.status = QLabel("")
+        self.status.setObjectName("settingsStatus")
+        self.status.setWordWrap(True)
+        self.status.setStyleSheet(palette_text("font-size: 12px; color: @secondary@;"))
+        self.status.hide()
+        root.addWidget(self.status)
+
         buttons = QHBoxLayout()
+        buttons.setSpacing(8)
+        self.test_btn = QPushButton("测试连接")
+        self.test_btn.setObjectName("testBtn")
+        self.test_btn.setAutoDefault(False)
+        self.test_btn.clicked.connect(self._test)
+        buttons.addWidget(self.test_btn)
         buttons.addStretch()
         cancel_btn = QPushButton("取消")
         cancel_btn.setObjectName("cancelBtn")
+        cancel_btn.setAutoDefault(False)
         cancel_btn.clicked.connect(self.reject)
         save_btn = QPushButton("保存")
         save_btn.setObjectName("saveBtn")
@@ -366,6 +454,11 @@ class AISettingsDialog(FormDialog):
         buttons.addWidget(cancel_btn)
         buttons.addWidget(save_btn)
         root.addLayout(buttons)
+
+    def _set_settings_status(self, text: str, color: str = palette_text("@secondary@")) -> None:
+        self.status.setText(text)
+        self.status.setStyleSheet(f"font-size: 12px; color: {color};")
+        self.status.setVisible(bool(text))
 
     def _current_config(self) -> DeepSeekConfig:
         key = self.key_edit.text().strip()
@@ -384,10 +477,10 @@ class AISettingsDialog(FormDialog):
     def _validate(self) -> Optional[DeepSeekConfig]:
         cfg = self._current_config()
         if not cfg.api_key:
-            self.status.setText("请先填写 API Key（或设置 DEEPSEEK_API_KEY 环境变量）。")
+            self._set_settings_status("请先填写 API Key（或设置 DEEPSEEK_API_KEY 环境变量）。", palette_text("@attention@"))
             return None
         if not cfg.base_url.startswith(("http://", "https://")):
-            self.status.setText("Base URL 必须以 http:// 或 https:// 开头。")
+            self._set_settings_status("Base URL 必须以 http:// 或 https:// 开头。", palette_text("@attention@"))
             return None
         return cfg
 
@@ -398,7 +491,7 @@ class AISettingsDialog(FormDialog):
         if cfg is None:
             return
         self.test_btn.setEnabled(False)
-        self.status.setText("正在测试连接…")
+        self._set_settings_status("正在测试连接…")
         client = DeepSeekClient(cfg)
         self._worker = DeepSeekWorker(
             client,
@@ -416,15 +509,15 @@ class AISettingsDialog(FormDialog):
         self._worker.start()
 
     def _test_done(self, text: str, meta: dict) -> None:
-        self.status.setText(
+        self._set_settings_status(
             f"连接成功：{meta.get('model', '')} 返回“{text[:40]}”"
             f"（{meta.get('latency_ms', 0)} ms）。"
         )
-        self.status.setStyleSheet("font-size: 13px; color: #0A633C;")
+        self.status.setStyleSheet(palette_text("font-size: 12px; color: @carbon@;"))
 
     def _test_failed(self, error: str) -> None:
-        self.status.setText(f"连接失败：{error}")
-        self.status.setStyleSheet("font-size: 13px; color: #C53030;")
+        self._set_settings_status(f"连接失败：{error}")
+        self.status.setStyleSheet(palette_text("font-size: 12px; color: @attention@;"))
 
     def _save(self) -> None:
         cfg = self._validate()
@@ -470,31 +563,31 @@ class APIKeyPromptDialog(FormDialog):
         self.dismissed = False
         self.setWindowTitle("配置 DeepSeek API Key")
         self.setModal(True)
-        self.setMinimumWidth(540)
+        self.setMinimumWidth(430)
         self.setStyleSheet(
-            """
-            QDialog { background: #FFFFFF; }
-            QLabel#keyTitle { font-size: 18px; font-weight: 700; color: #0E2036; }
-            QLabel#keyBody { color: #182E46; font-size: 13px; }
-            QLabel#keyHint { color: #253E59; font-size: 13px; }
-            QLabel#keyLink { color: #24578F; font-size: 13px; }
+            palette_text("""
+            QDialog { background: @paper@; font-family:Source Han Sans CN; }
+            QLabel#keyTitle { font-size: 18px; font-weight:bold; color: @carbon@; }
+            QLabel#keyBody { color: @carbon@; font-size: 13px; }
+            QLabel#keyHint { color: @secondary@; font-size: 13px; }
+            QLabel#keyLink { color: @carbon@; font-size: 13px; }
             QLineEdit {
-                border: 1px solid #CBD5E0; border-radius: 6px;
-                padding: 7px 9px; font-size: 14px; background: #FFFFFF;
+                border: 1px solid @border@; border-radius: 6px;
+                padding: 7px 9px; font-size: 14px; background: @surface@;
             }
-            QLineEdit:focus { border: 1px solid #24578F; }
-            QCheckBox { color: #182E46; font-size: 13px; }
+            QLineEdit:focus { border: 1px solid @carbon@; }
+            QCheckBox { color: @carbon@; font-size: 13px; }
             QPushButton#keyPrimary {
-                background: #24578F; color: #FFFFFF; border: none;
-                border-radius: 6px; padding: 8px 18px; font-weight: 600;
+                background: @carbon@; color: @white@; border: none;
+                border-radius: 6px; padding: 8px 18px; font-weight:bold;
             }
-            QPushButton#keyPrimary:hover { background: #143F70; }
+            QPushButton#keyPrimary:hover { background: @primary_hover@; }
             QPushButton#keyGhost {
-                background: #FFFFFF; color: #182E46;
-                border: 1px solid #CBD5E0; border-radius: 6px; padding: 8px 14px;
+                background: @surface@; color: @carbon@;
+                border: 1px solid @border@; border-radius: 6px; padding: 8px 14px;
             }
-            QPushButton#keyGhost:hover { border-color: #24578F; color: #24578F; }
-            """
+            QPushButton#keyGhost:hover { border-color: @carbon@; color: @carbon@; }
+            """)
         )
 
         root = QVBoxLayout(self)
@@ -506,8 +599,8 @@ class APIKeyPromptDialog(FormDialog):
         root.addWidget(title)
 
         body = QLabel(
-            "AI 实验助手需要调用 DeepSeek 模型。请粘贴你的 API Key；"
-            "Key 只保存在本机配置文件，不会上传到其他位置。"
+            "在线问答需要配置 DeepSeek 模型。请粘贴 API Key；"
+            "Key 保存在本机配置文件，不写入日志，连接时用于身份验证。"
         )
         body.setObjectName("keyBody")
         body.setWordWrap(True)
@@ -537,8 +630,8 @@ class APIKeyPromptDialog(FormDialog):
         root.addWidget(hint)
 
         link = QLabel(
-            '获取 Key：<a href="https://platform.deepseek.com/api_keys">'
-            "platform.deepseek.com/api_keys</a>"
+            palette_text('获取 Key：<a href="https://platform.deepseek.com/api_keys" style="color:@carbon@;">'
+            "platform.deepseek.com/api_keys</a>")
         )
         link.setObjectName("keyLink")
         link.setOpenExternalLinks(True)
@@ -869,47 +962,47 @@ class AIAssistantDialog(FormDialog):
         pane.addWidget(editor)
 
     def _apply_style(self):
-        self.setStyleSheet("""
-            QDialog { background: #F3EFE6; font-family: "Microsoft YaHei UI", "Microsoft YaHei", sans-serif; }
-            QLabel { color: #29241D; font: 13px 'Microsoft YaHei UI'; }
-            QFrame#aiHeader { background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #20262B,stop:1 #1D3234); border:none; }
-            QFrame#aiStageBar, QFrame#aiSide { background:#FFFCF6; border:none; }
-            QLabel#aiStage { color:#50483F; border:none; border-radius:6px; padding:4px 8px; }
-            QLabel#aiStage[current="true"] { color:#0F3F3C; background:#D7EBE8; }
-            QLabel#aiTitle { font-size:17px; font-weight:600; color:#F4F1EA; }
-            QLabel#aiBadge { color:#D7E4E2; font-size:13px; padding-left:4px; }
-            QLabel#sideTitle { color:#29241D; font-size:15px; font-weight:600; }
-            QLabel#aiState { font-size:13px; color:#0F665F; }
-            QLabel#metric { font:600 13px 'Consolas', 'Microsoft YaHei'; color:#29241D; }
-            QLabel#aiFooter { color:#50483F; font-size:13px; }
-            QPushButton { border:1px solid #D8CEC0; border-radius:6px; color:#29241D;
-                          background:#FFFCF6; font-size:13px; padding:4px 12px; min-height:22px; }
-            QPushButton:hover, QPushButton:focus { background: #F3EFE6; border-color: #0F766E; }
-            QFrame#aiHeader QPushButton { background: #2A3336; color: #F4F1EA; border-color: #3C474A; }
-            QFrame#aiHeader QPushButton:hover { background:#3D5053; }
-            QFrame#aiHeader QPushButton:focus { border-color:#83E8D6; }
-            QPushButton:pressed { background:#C9E6DC; }
+        self.setStyleSheet(palette_text("""
+            QDialog { background: @paper@; font-family:Source Han Sans CN; }
+            QLabel { color: @carbon@; font:bold 13px Source Han Sans CN; }
+            QFrame#aiHeader { background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 @carbon@,stop:1 @dark_panel@); border:none; }
+            QFrame#aiStageBar, QFrame#aiSide { background:@surface@; border:none; }
+            QLabel#aiStage { color:@secondary@; border:none; border-radius:6px; padding:4px 8px; }
+            QLabel#aiStage[current="true"] { color:@carbon@; background:@selection@; border-bottom:2px solid @signal@; }
+            QLabel#aiTitle { font-size:17px; font-weight:bold; color:@on_dark@; }
+            QLabel#aiBadge { color:@on_dark_muted@; font-size:13px; padding-left:4px; }
+            QLabel#sideTitle { color:@carbon@; font-size:15px; font-weight:bold; }
+            QLabel#aiState { font-size:13px; color:@carbon@; }
+            QLabel#metric { font:bold 13px Source Han Sans CN; color:@carbon@; }
+            QLabel#aiFooter { color:@secondary@; font-size:13px; }
+            QPushButton { border:1px solid @border@; border-radius:6px; color:@carbon@;
+                          background:@surface@; font-size:13px; padding:4px 12px; min-height:22px; }
+            QPushButton:hover, QPushButton:focus { background: @paper@; border-color: @carbon@; }
+            QFrame#aiHeader QPushButton { background: @dark_hover@; color: @on_dark@; border-color: @dark_edge@; }
+            QFrame#aiHeader QPushButton:hover { background:@dark_hover@; }
+            QFrame#aiHeader QPushButton:focus { border-color:@on_dark_dim@; }
+            QPushButton:pressed { background:@selection@; }
             QPushButton#aiChip { text-align: left; padding: 5px 8px; }
-            QPushButton#aiChip[relevant="true"] { border-color: #0F766E; background: #E5F2F0; font-weight: 700; }
-            QPushButton#local { background: #E5F2F0; border-color: #0F766E; font-weight: bold; color: #0F3F3C; }
-            QPushButton#local:hover, QPushButton#local:focus { background:#CFE8E1; border-color:#104C46; }
+            QPushButton#aiChip[relevant="true"] { border-color: @carbon@; background: @hover@; font-weight:bold; }
+            QPushButton#local { background: @hover@; border-color: @carbon@; font-weight:bold; color: @carbon@; }
+            QPushButton#local:hover, QPushButton#local:focus { background:@selection@; border-color:@primary_pressed@; }
             QPushButton#aiSendBtn, QPushButton#aiPrimarySmall {
-                background: #0F766E; color: white; border: none; font-weight: bold; }
+                background: @carbon@; color: white; border: none; font-weight:bold; }
             QPushButton#aiSendBtn { min-height: 26px; }
-            QPushButton#aiSendBtn:hover, QPushButton#aiPrimarySmall:hover { background: #0C5F59; }
+            QPushButton#aiSendBtn:hover, QPushButton#aiPrimarySmall:hover { background: @primary_hover@; }
             QPushButton:disabled, QPushButton#local:disabled, QPushButton#aiSendBtn:disabled {
-                background: #E7E1D6; color: #534B41; border-color: #DED4C3; }
-            QTextBrowser#aiEvidence, QTextBrowser#aiChat { background:#FFFCF6; border:none; border-radius:12px;
-                                 font: 15px 'Microsoft YaHei'; color: #29241D; }
-            QFrame#editor { border: 1px solid #92BDB5; background: #FFFFFF; border-radius: 8px; }
+                background: @disabled@; color: @secondary@; border-color: @border@; }
+            QTextBrowser#aiEvidence, QTextBrowser#aiChat { background:@surface@; border:none; border-radius:12px;
+                                 font:bold 15px Source Han Sans CN; color: @carbon@; }
+            QFrame#editor { border: 1px solid @border_dark@; background: @white@; border-radius: 8px; }
             QPlainTextEdit { background: transparent; border: none;
-                             color: #29241D; font: 14px 'Microsoft YaHei'; padding: 2px; }
-            QGroupBox#aiPlanBox { background: #FFFCF6; border: 1px solid #DED4C3;
+                             color: @carbon@; font:bold 14px Source Han Sans CN; padding: 2px; }
+            QGroupBox#aiPlanBox { background: @surface@; border: 1px solid @border@;
                 border-radius: 8px; margin-top: 10px; padding-top: 9px; font-size: 13px; }
-            QGroupBox#aiPlanBox::title { subcontrol-origin: margin; left: 12px; color: #0F3F3C; }
-            QTableWidget { border: 1px solid #DED4C3; background: #FFFCF6;
-                           gridline-color: #EFE6D8; font-size: 13px; color: #29241D; }
-        """)
+            QGroupBox#aiPlanBox::title { subcontrol-origin: margin; left: 12px; color: @carbon@; }
+            QTableWidget { border: 1px solid @border@; background: @surface@;
+                           gridline-color: @border_soft@; font-size: 13px; color: @carbon@; }
+        """))
 
     # ── 状态与上下文 ────────────────────────────────────────────
     def _refresh_config_state(self) -> None:
@@ -1007,7 +1100,7 @@ class AIAssistantDialog(FormDialog):
 
     def _welcome(self):
         self.chat_view.setHtml(
-            '<p style="color:#756C5F;">本地诊断已显示在上方。模型解释需手动发送，且不会自动执行设备动作。</p>'
+            palette_text('<p style="color:@muted@;">本地诊断已显示在上方。模型解释需手动发送，且不会自动执行设备动作。</p>')
         )
         self._showing_welcome = True
         self.chat_view.hide()
@@ -1071,26 +1164,26 @@ class AIAssistantDialog(FormDialog):
             text = ["实验准备"]
         advice = context.get("advice", [])
         text.extend(item for item in advice if not item.startswith("报告建议"))
-        lines = ["<p style='color:#0B574F;margin:0 0 8px'><b>下一步</b>　"
+        lines = [palette_text("<p style='color:@carbon@;margin:0 0 8px'><b>下一步</b>　")
                  + html.escape(brief["next_step"]) + "</p>"]
         if context["point_count"] or context["reading_rows"]:
-            lines.append("<p style='color:#524B42;font-size:13px;margin:0 0 8px'>"
+            lines.append(palette_text("<p style='color:@secondary@;font-size:13px;margin:0 0 8px'>")
                          + html.escape(context["source_note"] + "　·　记录条件 " + context["recorded_condition_text"]) + "</p>")
         for item in advice:
             if item.startswith("报告建议"):
-                lines.append("<p style='color:#344D49;margin:4px 0 8px'>" + html.escape(item) + "</p>")
+                lines.append(palette_text("<p style='color:@secondary@;margin:4px 0 8px'>") + html.escape(item) + "</p>")
         if context["trace"]:
             lines.append(f"<p style='margin:8px 0 4px'><b>第 {context['waveform_row']} 次 · 波谷与极小值表</b></p>")
             lines.append("<table width='98%' cellpadding='2' cellspacing='0' style='font-size:13px'>")
             for row in [("采样序号", "波谷 / mm", "声压 / dB", "表中 / mm"), *context["trace"]]:
                 lines.append("<tr>" + "".join(
                     "<td align='{}' style='{}'>{}</td>".format(
-                        "right" if col else "left", "font-family:Consolas" if row[0].startswith("#") else "color:#524B42",
+                        "right" if col else "left", "font-family:Source Han Sans CN" if row[0].startswith("#") else palette_text("color:@secondary@"),
                         html.escape(cell)) for col, cell in enumerate(row)) + "</tr>")
             lines.append("</table>")
         for item in text:
             if item.startswith(("第 ", "波形分析", "实验准备")):
-                lines.append("<p style='color:#0F514B;font-size:15px;margin:12px 0 4px'><b>"
+                lines.append(palette_text("<p style='color:@carbon@;font-size:15px;margin:12px 0 4px'><b>")
                              + html.escape(item) + "</b></p>")
             else:
                 lines.append("<p style='margin:0 0 4px'>" + html.escape(item) + "</p>")
@@ -1168,9 +1261,9 @@ class AIAssistantDialog(FormDialog):
         def stash_code(match: re.Match) -> str:
             code = html.escape(match.group(1).strip("\n"))
             placeholders.append(
-                '<pre style="background:#F1F5F9;border:1px solid #E2E8F0;'
+                palette_text('<pre style="background:@paper@;border:1px solid @border@;'
                 'border-radius:5px;padding:8px;white-space:pre-wrap;'
-                'font-family:Consolas,monospace;font-size:12px;">'
+                'font-family:Source Han Sans CN;font-weight:bold;font-size:12px;">')
                 + code
                 + "</pre>"
             )
@@ -1178,7 +1271,7 @@ class AIAssistantDialog(FormDialog):
 
         text = re.sub(r"```(?:\w+)?\n?(.*?)```", stash_code, text, flags=re.S)
         text = html.escape(text)
-        text = re.sub(r"`([^`\n]+)`", r'<code style="background:#EDF2F7;padding:1px 3px;">\1</code>', text)
+        text = re.sub(r"`([^`\n]+)`", palette_text(r'<code style="background:@border_soft@;padding:1px 3px;">\1</code>'), text)
         text = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", text)
         text = re.sub(r"^### (.+)$", r"<b>\1</b>", text, flags=re.M)
         text = re.sub(r"^## (.+)$", r"<b>\1</b>", text, flags=re.M)
@@ -1196,17 +1289,17 @@ class AIAssistantDialog(FormDialog):
             self.chat_view.clear()
             self._showing_welcome = False
         title, color = {
-            "user": ("我的问题", "#205D9A"), "ai": ("实验助手", "#0D645E"),
-            "local": ("读数核对  ·  本地计算", "#0D645E"), "error": ("暂时无法回答", "#A93439"),
-            "system": ("提示", "#47596D"),
+            "user": ("我的问题", palette_text("@carbon@")), "ai": ("实验助手", palette_text("@carbon@")),
+            "local": ("读数核对  ·  本地计算", palette_text("@carbon@")), "error": ("暂时无法回答", palette_text("@attention@")),
+            "system": ("提示", palette_text("@secondary@")),
         }[role]
         cursor = QTextCursor(self.chat_view.document())
         cursor.movePosition(QTextCursor.End)
         if cursor.position():
             cursor.insertBlock()
         cursor.insertHtml(
-            f'<p style="color:{color};font-size:14px;"><b>{title}</b>　{time.strftime("%H:%M")}</p>'
-            f'<p style="margin-top:7px;color:#0D243E;">{self._md_to_html(text)}</p>'
+            palette_text(f'<p style="color:{color};font-size:14px;"><b>{title}</b>　{time.strftime("%H:%M")}</p>'
+            f'<p style="margin-top:7px;color:@carbon@;">{self._md_to_html(text)}</p>')
         )
         cursor.insertBlock()
         self.chat_view.setTextCursor(cursor)
@@ -1493,7 +1586,7 @@ class AIAssistantDialog(FormDialog):
     def _on_step_started(self, index: int, label: str, params: str) -> None:
         if 0 <= index - 1 < self.plan_table.rowCount():
             self.plan_table.setItem(index - 1, 4, QTableWidgetItem("执行中"))
-            self.plan_table.item(index - 1, 0).setBackground(QColor("#E3EDFC"))
+            self.plan_table.item(index - 1, 0).setBackground(QColor(palette_text("@hover@")))
             self.plan_table.scrollToItem(self.plan_table.item(index - 1, 0))
         self.footer_label.setText(f"执行第 {index} 步：{label} {params}")
         if self.logger:
@@ -1505,7 +1598,7 @@ class AIAssistantDialog(FormDialog):
             status.setToolTip(detail)
             self.plan_table.setItem(index - 1, 4, status)
             if not ok:
-                self.plan_table.item(index - 1, 4).setForeground(QColor("#C53030"))
+                self.plan_table.item(index - 1, 4).setForeground(QColor(palette_text("@signal_hover@")))
         if self.logger:
             self.logger.log("plan_step_finished", index=index, ok=ok, detail=detail)
 

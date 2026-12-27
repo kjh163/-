@@ -1,4 +1,5 @@
 """按温度和频率列出要做的实验。只填写界面，下发仍由用户点击。"""
+from core.theme import palette_text
 
 from PyQt5.QtCore import Qt
 from core.ui_utils import FormDialog
@@ -24,15 +25,15 @@ class MatrixDialog(FormDialog):
         self.setWindowFlags(self.windowFlags() & ~Qt.WindowContextHelpButtonHint)
         self.resize(560, 420)
         self.setStyleSheet(
-            "QDialog { background: #FBF8F2; }"
-            "QLabel { color: #1C1915; font-size: 14px; }"
-            "QLineEdit { background: #FFFFFF; color: #1C1915; border: 1px solid #DDD2C2;"
+            palette_text("QDialog { background: @paper@; }"
+            "QLabel { color: @carbon@; font-size: 14px; }"
+            "QLineEdit { background: @white@; color: @carbon@; border: 1px solid @border@;"
             " border-radius: 6px; padding: 4px 8px; }"
-            "QTableWidget { background: #FFFFFF; color: #1C1915; gridline-color: #E4DACA;"
-            " alternate-background-color: #FBF8F2; }"
-            "QHeaderView::section { background: #F3EEE4; color: #1C1915; padding: 4px; }"
-            "QPushButton { background: #FFFFFF; color: #1C1915; border: 1px solid #DDD2C2;"
-            " border-radius: 6px; padding: 5px 12px; }"
+            "QTableWidget { background: @white@; color: @carbon@; gridline-color: @border_soft@;"
+            " alternate-background-color: @paper@; }"
+            "QHeaderView::section { background: @paper@; color: @carbon@; padding: 4px; }"
+            "QPushButton { background: @white@; color: @carbon@; border: 1px solid @border@;"
+            " border-radius: 6px; padding: 5px 12px; }")
         )
         self.parent_window = parent
         self.cells = []

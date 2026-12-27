@@ -1,3 +1,4 @@
+from core.theme import palette_text
 import os
 import sys
 import threading
@@ -25,19 +26,19 @@ class CollapsibleSection(QWidget):
 
         # 标题栏
         self._header = QPushButton(f"  ▶ {title}")
-        self._header.setStyleSheet("""
+        self._header.setStyleSheet(palette_text("""
             QPushButton {
-                background-color: #222831;
-                border: 1px solid #222831;
+                background-color: @surface@;
+                border: 1px solid @surface@;
                 border-radius: 4px;
-                color: #3A5A7A;
+                color: @carbon@;
                 font-size: 12px;
-                font-weight: bold;
+                font-weight:bold;
                 text-align: left;
                 padding: 6px 10px;
             }
-            QPushButton:hover { background-color: #2E3540; }
-        """)
+            QPushButton:hover { background-color: @hover@; }
+        """))
         self._header.clicked.connect(self._toggle)
         self._layout.addWidget(self._header)
 
@@ -93,7 +94,7 @@ class RAGManagerUI(QWidget):
         # ── 状态提示条 ──
         self.status_label = QLabel("")
         self.status_label.setFixedHeight(18)
-        self.status_label.setStyleSheet("color: #A0AAB8; font-size: 10px;")
+        self.status_label.setStyleSheet(palette_text("color: @muted@; font-size: 10px;"))
         content.addWidget(self.status_label)
 
         # ── 进度条 ──
@@ -107,17 +108,17 @@ class RAGManagerUI(QWidget):
         self.doc_list = QListWidget()
         self.doc_list.setMinimumHeight(30)
         self.doc_list.setMaximumHeight(30)
-        self.doc_list.setStyleSheet("""
+        self.doc_list.setStyleSheet(palette_text("""
             QListWidget {
-                background-color: #121418;
-                border: 1px solid #2A303A;
+                background-color: @field@;
+                border: 1px solid @border@;
                 border-radius: 3px;
-                color: #A0AAB8;
+                color: @muted@;
                 font-size: 10px;
             }
             QListWidget::item { padding: 2px 4px; }
-            QListWidget::item:selected { background-color: #222831; color: #3A5A7A; }
-        """)
+            QListWidget::item:selected { background-color: @surface@; color: @carbon@; }
+        """))
         content.addWidget(self.doc_list)
         content.addSpacing(18)
 
@@ -128,55 +129,55 @@ class RAGManagerUI(QWidget):
         self.load_all_btn.setFixedHeight(24)
         self.load_all_btn.setMinimumWidth(90)
         self.load_all_btn.setCursor(Qt.PointingHandCursor)
-        self.load_all_btn.setStyleSheet("""
+        self.load_all_btn.setStyleSheet(palette_text("""
             QPushButton {
-                background-color: #222831;
-                border: 1px solid #5A9AB0;
+                background-color: @surface@;
+                border: 1px solid @carbon@;
                 border-radius: 3px;
-                color: #5A9AB0;
+                color: @carbon@;
                 font-size: 11px;
-                font-weight: bold;
+                font-weight:bold;
                 padding: 2px 8px;
             }
-            QPushButton:hover { background-color: #2E3540; }
-            QPushButton:disabled { background-color: #121418; border-color: #2A303A; color: #2A303A; }
-        """)
+            QPushButton:hover { background-color: @hover@; }
+            QPushButton:disabled { background-color: @field@; border-color: @border@; color: @border@; }
+        """))
         self.load_all_btn.clicked.connect(self._load_all_from_dataset)
         btn_row.addWidget(self.load_all_btn)
         btn_row.addStretch()
 
         self.add_btn = QPushButton("添加文档")
         self.add_btn.setFixedSize(65, 24)
-        self.add_btn.setStyleSheet("""
+        self.add_btn.setStyleSheet(palette_text("""
             QPushButton {
-                background-color: #222831;
-                border: 1px solid #2A303A;
+                background-color: @surface@;
+                border: 1px solid @border@;
                 border-radius: 3px;
-                color: #A0AAB8;
+                color: @muted@;
                 font-size: 11px;
-                font-weight: bold;
+                font-weight:bold;
                 padding: 2px 8px;
             }
-            QPushButton:hover { border-color: #5A9AB0; color: #5A9AB0; }
-        """)
+            QPushButton:hover { border-color: @carbon@; color: @carbon@; }
+        """))
         self.add_btn.clicked.connect(self._add_document)
         btn_row.addWidget(self.add_btn)
         btn_row.addStretch()
 
         self.delete_btn = QPushButton("删除文档")
         self.delete_btn.setFixedSize(65, 24)
-        self.delete_btn.setStyleSheet("""
+        self.delete_btn.setStyleSheet(palette_text("""
             QPushButton {
-                background-color: #222831;
-                border: 1px solid #2A303A;
+                background-color: @surface@;
+                border: 1px solid @border@;
                 border-radius: 3px;
-                color: #A0AAB8;
+                color: @muted@;
                 font-size: 11px;
-                font-weight: bold;
+                font-weight:bold;
                 padding: 2px 8px;
             }
-            QPushButton:hover { border-color: #8A4A4A; color: #8A4A4A; }
-        """)
+            QPushButton:hover { border-color: @attention@; color: @attention@; }
+        """))
         self.delete_btn.clicked.connect(self._delete_document)
         btn_row.addWidget(self.delete_btn)
 

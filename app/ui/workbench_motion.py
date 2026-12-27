@@ -1,4 +1,5 @@
 """工作台可中断的局部过渡，不更改采集状态。"""
+from core.theme import palette_text
 
 import ctypes
 import sys
@@ -23,6 +24,12 @@ def transition(widget, duration):
     animation.setEasingCurve(QEasingCurve.OutCubic)
     animation.valueChanged.connect(widget.update)
     return animation
+
+
+def _pulse_color(role, alpha):
+    color = QColor(palette_text("@" + role + "@"))
+    color.setAlpha(alpha)
+    return color
 
 
 class SidebarButton(QPushButton):
@@ -50,13 +57,13 @@ class SidebarButton(QPushButton):
     def paintEvent(self, event):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        p.setPen(QPen(QColor("#83E8D6"), 1.5) if self.hasFocus() else Qt.NoPen)
-        p.setBrush(QColor("#174843" if self.isDown() else "#3D5053") if self.underMouse() or self.isDown() else Qt.NoBrush)
+        p.setPen(QPen(QColor(palette_text("@on_dark_dim@")), 1.5) if self.hasFocus() else Qt.NoPen)
+        p.setBrush(QColor(palette_text("@dark_hover@") if self.isDown() else palette_text("@dark_hover@")) if self.underMouse() or self.isDown() else Qt.NoBrush)
         p.drawRoundedRect(QRectF(4, 4, 36, 36), 6, 6)
         if self.isChecked():
-            p.fillRect(QRectF(14, 15, 5, 14), QColor(138, 220, 207, 80))
+            p.fillRect(QRectF(14, 15, 5, 14), _pulse_color("on_dark_muted", 80))
         p.setBrush(Qt.NoBrush)
-        p.setPen(QPen(QColor("#E2F1EE" if self.isEnabled() else "#8A9D99"), 1.5))
+        p.setPen(QPen(QColor(palette_text("@on_dark@") if self.isEnabled() else palette_text("@dim@")), 1.5))
         p.drawRoundedRect(QRectF(14, 15, 16, 14), 2.5, 2.5)
         p.drawLine(19, 15, 19, 29)
 
@@ -173,22 +180,22 @@ class AssistantButton(QPushButton):
         box = self.rect().adjusted(1, 1, -1, -1)
         t = (self.glow.currentValue() or 0.) if self.isEnabled() else 0.
         painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor("#174843" if self.isDown() else "#303C40"))
+        painter.setBrush(QColor(palette_text("@dark_hover@") if self.isDown() else palette_text("@dark_panel@")))
         painter.drawRoundedRect(box, 6, 6)
         if t:
             gradient = QLinearGradient(0, 0, self.width(), self.height())
-            gradient.setColorAt(0, QColor(12, 112, 102, int(200 * t)))
-            gradient.setColorAt(1, QColor(69, 154, 143, int(75 * t)))
+            gradient.setColorAt(0, _pulse_color("dark_hover", int(200 * t)))
+            gradient.setColorAt(1, _pulse_color("dark_edge", int(75 * t)))
             painter.setBrush(gradient)
             painter.drawRoundedRect(box, 6, 6)
-            painter.setBrush(QColor(195, 255, 237, int(80 * t)))
+            painter.setBrush(_pulse_color("on_dark_muted", int(80 * t)))
             for x, y in ((6, 9), (10, 5), (6, 17), (14, 9), (10, 13)):
                 painter.drawEllipse(QPointF(x, y), 0.85, 0.85)
         if self.hasFocus() or self.isDown():
             painter.setBrush(Qt.NoBrush)
-            painter.setPen(QPen(QColor("#83E8D6"), 1.5))
+            painter.setPen(QPen(QColor(palette_text("@on_dark_dim@")), 1.5))
             painter.drawRoundedRect(box, 6, 6)
-        painter.setPen(QColor("#F3FFFC" if self.isEnabled() else "#C0CCCA"))
+        painter.setPen(QColor(palette_text("@on_dark@") if self.isEnabled() else palette_text("@on_dark_dim@")))
         painter.drawText(self.rect(), Qt.AlignCenter, self.text())
 
 
@@ -212,5 +219,5 @@ class EventTitle(QLabel):
             p = QPainter(self)
             p.setRenderHint(QPainter.Antialiasing)
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor(15, 118, 110, int(210 * (1 - t))))
+            p.setBrush(_pulse_color("signal", int(210 * (1 - t))))
             p.drawEllipse(QPointF(self.width()-8, self.height()/2), 2+5*t, 2+5*t)

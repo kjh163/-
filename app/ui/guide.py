@@ -1,4 +1,5 @@
 """告诉新手下一步按哪个按钮。只提示，不自动下发设备命令。"""
+from core.theme import palette_text
 
 from PyQt5.QtCore import Qt
 from PyQt5.QtWidgets import QDialog, QLabel, QPushButton, QVBoxLayout
@@ -22,14 +23,14 @@ class GuideDialog(QDialog):
         self.setWindowFlags(self.windowFlags() & ~Qt.WindowContextHelpButtonHint)
         self.setFixedWidth(460)
         self.setStyleSheet(
-            "QDialog { background: #FBF8F2; }"
-            "QLabel#guideTitle { color: #1C1915; font-size: 22px; font-weight: bold; }"
-            "QLabel#guideLead { color: #5C564C; font-size: 13px; }"
-            "QLabel#stepTitle { color: #1C1915; font-size: 15px; font-weight: bold; }"
-            "QLabel#stepBody { color: #3F3A32; font-size: 13px; }"
-            "QPushButton { background: #1F4F46; color: white; border: none;"
-            " border-radius: 8px; padding: 8px 16px; font-size: 14px; font-weight: bold; }"
-            "QPushButton:hover { background: #183E37; }"
+            palette_text("QDialog { background: @paper@; }"
+            "QLabel#guideTitle { color: @carbon@; font-size: 22px; font-weight:bold; }"
+            "QLabel#guideLead { color: @muted@; font-size: 13px; }"
+            "QLabel#stepTitle { color: @carbon@; font-size: 15px; font-weight:bold; }"
+            "QLabel#stepBody { color: @secondary@; font-size: 13px; }"
+            "QPushButton { background: @carbon@; color: white; border: none;"
+            " border-radius: 8px; padding: 8px 16px; font-size: 14px; font-weight:bold; }"
+            "QPushButton:hover { background: @carbon@; }")
         )
         layout = QVBoxLayout(self)
         layout.setContentsMargins(22, 18, 22, 16)

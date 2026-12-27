@@ -1,4 +1,5 @@
 """声速测量实验上位机 - 用户登录界面"""
+from core.theme import palette_text, app_font
 
 import os
 
@@ -20,103 +21,103 @@ try:
 except ImportError:
     from ui_utils import apply_adaptive_size, app_icon, FormDialog
 
-LOGIN_STYLE = """
+LOGIN_STYLE = palette_text("""
 QDialog {
-    background-color: #FFFFFF;
-    color: #202B30;
-    font-family: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", sans-serif;
+    background-color: @white@;
+    color: @carbon@;
+    font-family:Source Han Sans CN;
     font-size: 13px;
 }
 QFrame#brandPanel {
-    background-color: #202B30;
+    background-color: @carbon@;
     border: none;
 }
 QLabel#titleLabel {
-    color: #FFFFFF;
+    color: @white@;
     font-size: 24px;
-    font-weight: 700;
+    font-weight:bold;
 }
 QLabel#brandSub {
-    color: #D6DEEA;
+    color: @border@;
     font-size: 13px;
 }
 QLabel#diagramTitle {
-    color: #E8EEF7;
+    color: @on_dark_muted@;
     font-size: 13px;
-    font-weight: 700;
+    font-weight:bold;
 }
 QFrame#diagramFrame {
-    background-color: #FFFFFF;
-    border: 1px solid #2A3B55;
+    background-color: @white@;
+    border: 1px solid @secondary@;
     border-radius: 8px;
 }
 QFrame#formPanel {
-    background-color: #FFFCF6;
+    background-color: @surface@;
     border: none;
 }
 QLabel#formTitle {
-    color: #202B30;
+    color: @carbon@;
     font-size: 22px;
-    font-weight: 700;
+    font-weight:bold;
 }
 QLabel#inputLabel {
-    color: #202B30;
+    color: @carbon@;
     font-size: 13px;
-    font-weight: 700;
+    font-weight:bold;
 }
 QLineEdit {
-    background-color: #FFFFFF;
-    border: 1px solid #D4CBBC;
+    background-color: @white@;
+    border: 1px solid @border@;
     border-radius: 6px;
     padding: 10px 14px;
-    color: #202B30;
+    color: @carbon@;
     font-size: 14px;
     min-height: 22px;
 }
 QLineEdit:focus {
-    border-color: #0F766E;
-    background-color: #FFFFFF;
+    border-color: @carbon@;
+    background-color: @white@;
 }
 QPushButton#loginBtn {
-    background-color: #0F766E;
-    color: #FFFFFF;
+    background-color: @carbon@;
+    color: @white@;
     border: none;
     border-radius: 6px;
     padding: 6px 0;
     font-size: 15px;
-    font-weight: 700;
+    font-weight:bold;
     min-height: 36px;
 }
-QPushButton#loginBtn:hover { background-color: #0C655E; }
-QPushButton#loginBtn:pressed { background-color: #0B4F4A; }
+QPushButton#loginBtn:hover { background-color: @primary_hover@; }
+QPushButton#loginBtn:pressed { background-color: @primary_pressed@; }
 QCheckBox {
-    color: #202B30;
+    color: @carbon@;
     font-size: 13px;
     spacing: 6px;
 }
 QCheckBox::indicator {
     width: 16px; height: 16px;
-    border: 1px solid #D4CBBC;
+    border: 1px solid @border@;
     border-radius: 3px;
-    background: #FFFFFF;
+    background: @white@;
 }
-QCheckBox:focus { color:#075B58; text-decoration:underline; }
+QCheckBox:focus { color:@carbon@; text-decoration:underline; }
 QCheckBox::indicator:checked {
-    background: #0F766E;
-    border-color: #0F766E;
+    background: @carbon@;
+    border-color: @carbon@;
 }
 QPushButton#registerLink {
     background: transparent;
     border: none;
-    color: #0F766E;
+    color: @carbon@;
     font-size: 13px;
-    font-weight: 600;
+    font-weight:bold;
     padding: 4px 0;
 }
-QPushButton#registerLink:hover { color: #0C655E; }
-QPushButton#registerLink:focus { border: 1px solid #0F766E; }
-QPushButton#loginBtn:focus { background: #075B58; border: 2px solid #55C8B8; }
-"""
+QPushButton#registerLink:hover { color: @primary_hover@; }
+QPushButton#registerLink:focus { border: 1px solid @carbon@; }
+QPushButton#loginBtn:focus { background: @carbon@; border: 2px solid @on_dark_dim@; }
+""")
 
 
 class LoginOption(QCheckBox):
@@ -279,7 +280,7 @@ class LoginDialog(FormDialog):
                 return
 
         self.device_image.setText("暂无实验装置图")
-        self.device_image.setStyleSheet("color: #0D1E33; font-size: 14px; padding: 40px; border: none;")
+        self.device_image.setStyleSheet(palette_text("color: @carbon@; font-size: 14px; padding: 40px; border: none;"))
 
     def _fit_device_image(self):
         """把装置图等比缩放到标签可用区域：既完整显示、又不撑大布局"""
@@ -338,53 +339,53 @@ class LoginDialog(FormDialog):
         dlg = FormDialog(self)
         dlg.setWindowTitle("注册新用户")
         apply_adaptive_size(dlg, min_w=400, min_h=480, max_w=460, max_h=540, fix=True)
-        dlg.setStyleSheet("""
+        dlg.setStyleSheet(palette_text("""
             QDialog {
-                background-color: #F5F7FB;
-                color: #202B30;
-                font-family: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", sans-serif;
+                background-color: @paper@;
+                color: @carbon@;
+                font-family:Source Han Sans CN;
                 font-size: 13px;
             }
             QLabel {
-                color: #202B30;
+                color: @carbon@;
                 font-size: 13px;
-                font-weight: 700;
+                font-weight:bold;
             }
             QLabel#regTitle {
-                color: #202B30;
+                color: @carbon@;
                 font-size: 20px;
-                font-weight: 700;
+                font-weight:bold;
             }
             QLineEdit {
-                background-color: #FFFFFF;
-                border: 1px solid #D4CBBC;
+                background-color: @white@;
+                border: 1px solid @border@;
                 border-radius: 6px;
                 padding: 8px 12px;
-                color: #202B30;
+                color: @carbon@;
                 font-size: 14px;
                 min-height: 22px;
             }
-            QLineEdit:focus { border-color: #0F766E; }
+            QLineEdit:focus { border-color: @carbon@; }
             QPushButton#regBtn {
-                background-color: #0F766E;
-                color: #FFFFFF;
+                background-color: @carbon@;
+                color: @white@;
                 border: none;
                 border-radius: 6px;
                 padding: 8px 0;
                 font-size: 14px;
-                font-weight: 700;
+                font-weight:bold;
             }
-            QPushButton#regBtn:hover { background-color: #0C655E; }
+            QPushButton#regBtn:hover { background-color: @primary_hover@; }
             QPushButton#cancelBtn {
-                background: #FFFFFF;
-                border: 1px solid #D4CBBC;
+                background: @white@;
+                border: 1px solid @border@;
                 border-radius: 6px;
                 padding: 8px 0;
-                color: #202B30;
+                color: @carbon@;
                 font-size: 14px;
             }
-            QPushButton#cancelBtn:hover { border-color: #0F766E; color: #0F766E; }
-        """)
+            QPushButton#cancelBtn:hover { border-color: @carbon@; color: @carbon@; }
+        """))
 
         layout = QVBoxLayout(dlg)
         layout.setContentsMargins(28, 24, 28, 24)
@@ -473,7 +474,7 @@ if __name__ == "__main__":
     from PyQt5.QtWidgets import QApplication
     from PyQt5.QtGui import QFont
     app = QApplication(sys.argv)
-    app.setFont(QFont("Microsoft YaHei", 10))
+    app.setFont(app_font(10))
     dlg = LoginDialog()
     dlg.exec_()
 

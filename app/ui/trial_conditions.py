@@ -1,4 +1,5 @@
 """逐次编辑记录条件。这里没有任何设备输入或下发动作。"""
+from core.theme import palette_text
 
 from PyQt5.QtCore import Qt
 from PyQt5.QtWidgets import (QAbstractSpinBox, QDialog, QDoubleSpinBox, QGridLayout,
@@ -12,24 +13,24 @@ class TrialConditions(QDialog):
         self.setWindowTitle("逐次条件与结果")
         self.setWindowFlag(Qt.WindowContextHelpButtonHint, False)
         self.resize(min(900, parent.width() - 24), min(236 + 40*len(rows), parent.height() - 24))
-        self.setStyleSheet("""
-            QDialog, QWidget {background:#FFFCF6; color:#29241D; font:13px 'Microsoft YaHei';}
-            QLabel#title {font-size:17px; font-weight:600;}
-            QLabel#hint {color:#374D49;}
-            QLabel#value {font:600 15px 'Consolas'; color:#0F514B;}
-            QLabel#count, QDoubleSpinBox {font:15px 'Consolas';}
-            QDoubleSpinBox, QPushButton {border:1px solid #90897D; border-radius:6px;
-                padding:4px 8px; background:#FFFFFF; min-height:26px;}
+        self.setStyleSheet(palette_text("""
+            QDialog, QWidget {background:@surface@; color:@carbon@; font:bold 13px Source Han Sans CN;}
+            QLabel#title {font-size:17px; font-weight:bold;}
+            QLabel#hint {color:@secondary@;}
+            QLabel#value {font:bold 15px Source Han Sans CN; color:@carbon@;}
+            QLabel#count, QDoubleSpinBox {font:bold 15px Source Han Sans CN;}
+            QDoubleSpinBox, QPushButton {border:1px solid @dim@; border-radius:6px;
+                padding:4px 8px; background:@white@; min-height:26px;}
             QPushButton {min-height:34px;}
-            QDoubleSpinBox[readOnly="true"] {background:#FFFCF6; border:1px solid transparent;}
-            QDoubleSpinBox:focus, QPushButton:focus {border:1px solid #0F766E;}
-            QPushButton:hover {background:#E5F2F0;}
-            QPushButton:pressed {background:#CFE8E1;}
-            QPushButton#apply {color:white; background:#0F766E; border:1px solid #0F766E;}
-            QPushButton#apply:hover {background:#0C655E;}
-            QPushButton#apply:focus {border:1px solid #132F42; background:#0B5751;}
-            QPushButton#apply:pressed {background:#0B4F4A;}
-        """)
+            QDoubleSpinBox[readOnly="true"] {background:@surface@; border:1px solid transparent;}
+            QDoubleSpinBox:focus, QPushButton:focus {border:1px solid @carbon@;}
+            QPushButton:hover {background:@hover@;}
+            QPushButton:pressed {background:@selection@;}
+            QPushButton#apply {color:white; background:@carbon@; border:1px solid @carbon@;}
+            QPushButton#apply:hover {background:@primary_hover@;}
+            QPushButton#apply:focus {border:1px solid @carbon@; background:@secondary@;}
+            QPushButton#apply:pressed {background:@primary_pressed@;}
+        """))
         self.rows = [dict(r) for r in rows]
         self.fields = {}
         layout = QVBoxLayout(self)

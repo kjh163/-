@@ -85,6 +85,7 @@ from PyQt5.QtWidgets import QApplication
 from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QFont
 from core.ui_utils import app_icon
+from core.theme import app_font, FONT_FAMILY, FONT_PATH, is_exact_ui_font
 from core.startup_ui import (
     APP_BUILD_TAG,
     StartupSplash,
@@ -100,7 +101,7 @@ if __name__ == "__main__":
         import ctypes
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Acoustics.SoundSpeed.Workbench")
     app = QApplication(sys.argv)
-    app.setFont(QFont("Microsoft YaHei", 11))
+    app.setFont(app_font(11))
     app.setWindowIcon(app_icon())
 
     def _excepthook(exc_type, exc_val, exc_tb):
@@ -132,6 +133,11 @@ if __name__ == "__main__":
 
         # 打包登录验收沿用自检目录和离线设备，走完整的登录与退出循环。
         if _args.smoke_check and os.environ.get("ACOUSTICS_LOGIN_SMOKE") != "1":
+            from PyQt5.QtGui import QFontInfo
+            info = QFontInfo(app.font())
+            if not FONT_PATH.is_file() or not is_exact_ui_font(app.font()):
+                raise RuntimeError("思源黑体 CN Bold 字体资源或字体匹配不正确")
+
             from core.main_window import PreviewWindow
             login = LoginDialog()
             login.setAttribute(Qt.WA_DontShowOnScreen, True)

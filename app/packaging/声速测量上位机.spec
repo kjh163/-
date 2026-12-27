@@ -16,6 +16,7 @@ a = Analysis(
         (str(root / 'standards.json'), '.'),
         (str(root / 'login_assets' / '实验装置.png'), 'login_assets'),
         (str(icon), 'packaging'),
+        (str(root / 'packaging' / 'fonts'), 'packaging/fonts'),
     ] + [
         (str(root / 'config' / f'wave_template_{frequency:.1f}khz.json'), 'config')
         for frequency in (1.0, 1.5, 2.0, 2.5, 3.0)

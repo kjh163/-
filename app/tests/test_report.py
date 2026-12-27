@@ -5,7 +5,7 @@ from unittest.mock import Mock
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import pytest
 from PyQt5.QtWidgets import (QApplication, QDialog, QDialogButtonBox, QSpinBox,
-                             QFileDialog, QPushButton, QTextBrowser, QTextEdit)
+                             QFileDialog, QPushButton, QTextBrowser, QTextEdit, QTableWidgetItem)
 from PyQt5.QtTest import QSignalSpy
 from PyQt5.QtCore import Qt
 from PyQt5.QtWidgets import QToolButton, QFrame, QLabel
@@ -150,7 +150,8 @@ def test_preview_matches_actual_export_and_escapes_input(sample, tmp_path, monke
         sample._export_report()
         body = path.read_text(encoding="utf-8")
         if ext == "html":
-            assert body == captured[-1]
+            from experiment_report.document import embed_report_font
+            assert body == embed_report_font(captured[-1])
         assert "400.00 m/s" in body and "第二行" in body and "相对距离 / cm" in body
         assert "极小值" in body and "极大值" in body and "仪器分量" in body
 
@@ -161,7 +162,19 @@ def test_print_preserves_rows_formulas_and_evidence(sample):
     assert "@page" in html and "size:A4 portrait" in html
     assert html.count("<thead>") == html.count("<tbody>") == 3
     raw = html.split('<table class="raw"', 1)[1].split("</tbody>", 1)[0]
-    assert raw.count("</tr>") == len(before["rows"]) + 1
+    # Three lanes, all samples present in their original order. The empty
+    # note column is replaced by an explicit summary, not discarded silently.
+    from math import ceil
+    from html import unescape
+    import re
+    assert raw.count("</tr>") == ceil(len(before["rows"]) / 3) + 1
+    cells = [unescape(x) for x in re.findall(r"<td[^>]*>(.*?)</td>", raw)]
+    height = ceil(len(before["rows"]) / 3)
+    records = [cells[(r*3+c)*3:(r*3+c+1)*3] for c in range(3) for r in range(height)]
+    assert [rec for rec in records if rec[0]] == [
+        [str(i), x or "缺失", y or "缺失"] for i,(x,y,_) in enumerate(before["rows"],1)]
+    assert "每组按序号从上到下阅读" in html
+    assert "全部数据点均无备注" in html
     assert html.index("极小值") < html.index("原始点连线") < html.index("复算过程")
     assert all(x in html for x in ("λ = 2", "v = fλ", "u(λ)", "u(v)", "待人工评阅"))
     assert all(item["name"] in html for item in before["scoring"]["items"])
@@ -272,3 +285,41 @@ def test_five_and_ten_percent_edges_are_inclusive():
         d = calculate([], dict(pts=[0,100-delta,200-delta,300], max_pts=[50,150,250,350]), 0, 2)
         return evaluate(d, "实测", "30 ℃ · 2 kHz", STUDENT, "反思")["items"][2]["score"]
     assert [marks(x) for x in [5,6,10,11]] == [20,15,15,10]
+
+def test_raw_appendix_with_notes_keeps_every_point_and_escapes(sample):
+    from html import unescape
+    from math import ceil
+    import re
+    from experiment_report.document import render
+    sample.data_table.setItem(1, 3, QTableWidgetItem("保留 <观察> & 原文"))
+    data = sample.get_report_data()
+    html = sample._generate_html()
+    raw = html.split('<table class="raw"', 1)[1].split("</tbody>", 1)[0]
+    assert raw.count("</tr>") == ceil(len(data["rows"]) / 2) + 1
+    cells = [unescape(x) for x in re.findall(r"<td[^>]*>(.*?)</td>", raw)]
+    height = ceil(len(data["rows"]) / 2)
+    records = [cells[(r*2+c)*4:(r*2+c+1)*4] for c in range(2) for r in range(height)]
+    assert [rec for rec in records if rec[0]] == [
+        [str(i), x or "缺失", y or "缺失", note or "—"] for i,(x,y,note) in enumerate(data["rows"],1)]
+    assert "保留 &lt;观察&gt; &amp; 原文" in html
+    assert "全部数据点均无备注" not in html
+    assert sample.get_report_data() == data
+
+@pytest.mark.parametrize("count", [0, 1, 2, 3, 4, 5, 6, 7, 120, 121, 122])
+@pytest.mark.parametrize("with_notes", [False, True])
+def test_raw_appendix_column_major_boundary_cases(count, with_notes):
+    from experiment_report.document import compact_raw
+    raw = [["序号","相对距离 / cm","声压 / dB","备注"]] + [
+        [str(i+1), f"{i}.123", f"{i}.987", "记录原文" if with_notes and i == 0 else "—"]
+        for i in range(count)]
+    table, widths, columns, caption = compact_raw(raw)
+    lanes = 2 if count and with_notes else 3
+    height = (count+lanes-1)//lanes
+    assert len(table) == height+1
+    assert len(table[0]) == lanes*columns == len(widths)
+    for lane in range(lanes):
+        expected = raw[1+lane*height:1+(lane+1)*height]
+        actual = [row[lane*columns:(lane+1)*columns] for row in table[1:]]
+        assert actual == [r[:columns] for r in expected] + [[None]*columns]*(height-len(expected))
+    assert f"完整保留 {count} 个原始数据点" in caption
+    assert "每组按序号从上到下阅读" in caption

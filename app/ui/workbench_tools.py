@@ -1,4 +1,5 @@
 """工作台内的非模态工具菜单。保留 QAction 作为唯一的动作定义。"""
+from core.theme import palette_text
 
 from PyQt5.QtCore import Qt, QEvent, QPoint, QPointF, QRectF, QVariantAnimation, QEasingCurve
 from PyQt5.QtGui import QColor, QPainter, QPen
@@ -22,21 +23,21 @@ class _Item(QPushButton):
         p.setRenderHint(QPainter.Antialiasing)
         focus = self.hasFocus()
         if self.isEnabled() and (self.underMouse() or focus or self.isDown()):
-            p.setPen(QPen(QColor("#0F766E")) if focus else Qt.NoPen)
-            p.setBrush(QColor("#CFE8E2" if self.isDown() else "#E4F1EC"))
+            p.setPen(QPen(QColor(palette_text("@carbon@"))) if focus else Qt.NoPen)
+            p.setBrush(QColor(palette_text("@selection@") if self.isDown() else palette_text("@hover@")))
             p.drawRoundedRect(self.rect().adjusted(1, 1, -1, -1), 6, 6)
         text, _, note = self.text().partition("　")
-        p.setPen(QColor("#263632" if self.isEnabled() else "#716B62"))
+        p.setPen(QColor(palette_text("@carbon@") if self.isEnabled() else palette_text("@muted@")))
         p.drawText(self.rect().adjusted(40, 0, -12, 0), Qt.AlignLeft | Qt.AlignVCenter, text)
         if self.isCheckable():
             note = "已开启" if self.isChecked() else "已关闭"
-        p.setPen(QColor("#59554E"))
+        p.setPen(QColor(palette_text("@secondary@")))
         font = self.font()
         font.setPixelSize(12)
         p.setFont(font)
         p.drawText(self.rect().adjusted(0, 0, -12, 0), Qt.AlignRight | Qt.AlignVCenter, note)
         p.setBrush(Qt.NoBrush)
-        p.setPen(QPen(QColor("#335D56" if self.isEnabled() else "#716B62"), 1.5,
+        p.setPen(QPen(QColor(palette_text("@secondary@") if self.isEnabled() else palette_text("@muted@")), 1.5,
                       Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         if self.action and self.action.menu():
             p.translate(self.width()-24, 14)
@@ -90,7 +91,7 @@ class ToolsPopup(QFrame):
         super().__init__(parent)
         self.anchor, self.menu = anchor, menu
         self.setObjectName("toolsPopup")
-        self.setStyleSheet("QFrame#toolsPopup {background:#FFFCF6; border:1px solid #CCC5BA; border-radius:12px;}")
+        self.setStyleSheet(palette_text("QFrame#toolsPopup {background:@surface@; border:1px solid @border_dark@; border-radius:12px;}"))
         self.setFocusPolicy(Qt.StrongFocus)
         self.items = QVBoxLayout(self)
         self.items.setContentsMargins(8, 8, 8, 8)

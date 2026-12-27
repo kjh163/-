@@ -296,6 +296,11 @@ class AnalysisPanel(QFrame):
         self.diag_stage.setText("下一步   ·   " + stage)
         self.diag_next.setText(next_step.removeprefix("回放中，"))
         self.diag_next.setWordWrap(True)
+        # Reserve two lines with the real UI font, rather than making the
+        # worksheet move when a success hint becomes a validation warning.
+        self.diag_next.ensurePolished()
+        metrics = self.diag_next.fontMetrics()
+        self.diag_next.setMinimumHeight(2 * metrics.lineSpacing() + 1)
         self.diagnosis_card.setVisible(stage != "实验前规划")
         self._show_empty_state(not self._result)
         self.diag_title.hide()
