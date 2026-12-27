@@ -1,57 +1,26 @@
-# ── Python ──────────────────────────────────────────────
 __pycache__/
 *.py[cod]
-*.egg-info/
+.pytest_cache/
+.pytest-tmp/
+.venv/
 build/
 dist/
-
-# ── 工具与缓存 ──────────────────────────────────────────
-.pytest_cache/
-.codegraph/
-.reasonix/
-.understand-anything/
-.vscode/
-.idea/
-
-# ── 用户数据 / 本机设置（不入库） ────────────────────────
-/app/config/app.json
-/app/config/auto_login.json
-/app/config/users.json
-/app/config/rag_documents.json
-/app/config/fit_model.json
-/app/config/wave_template*.json
-!/app/config/wave_template_[12].[05]khz.json
-!/app/config/wave_template_3.0khz.json
-/app/config/halfwave_cnn.pt
-/app/config/halfwave_dataset.json
-/app/config/conditional_cnn_meta.json
-
-# ── RAG 索引与运行生成物（二进制、每次重建都变） ────────
-/app/data/rag_index*
-/app/data/rag_bm25.pkl
-/app/data/huggingface_cache/
-/app/data/*.xlsx
-/app/data/*.png
-
-# ── 实验输出 ────────────────────────────────────────────
-/app/collect/*.png
-
-# ── 打包 ────────────────────────────────────────────────
+_verify/
+_backups/
 *.exe
-/_MEI*/
-
-# ── 本地杂项 ────────────────────────────────────────────
-/local-archive/
-/docs/历史资料/
-/本机数据/
-/branch/
-t.py
-models/
-
-# ── 本地 API 密钥（不入库）────────────────────────────
-/app/config/ai_key.txt
-/app/config/deepseek.json
-/app/config/deepseek_key.txt
-/app/config/qwen.json
-/app/config/qwen_key.txt
-/app/data/ai_sessions/
+*.wav
+*.mp4
+*.log
+*.env
+.env.*
+app/collect/
+app/data/
+app/dataset/
+app/test_data/
+app/logs/
+app/models/
+app/config/*
+!app/config/wave_template_*.json
+*.sound.json
+*.xlsx
+*.csv

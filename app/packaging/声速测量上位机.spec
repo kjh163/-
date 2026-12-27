@@ -3,10 +3,15 @@ from pathlib import Path
 
 root = Path(SPECPATH).parent
 icon = root / 'packaging' / 'acoustic.ico'
-app_name = '声速测量实验'
+app_name = '温频可控声速测量系统'
 a = Analysis(
     [str(root / 'run.py')],
     pathex=[str(root)],
+    hiddenimports=[
+        'analysis', 'analysis.pipeline', 'analysis.evaluate',
+        'ui.analysis_panel', 'ui.guide', 'ui.matrix', 'ui.report_export',
+        'core.app_log', 'core.startup_ui',
+    ],
     datas=[
         (str(root / 'standards.json'), '.'),
         (str(root / 'login_assets' / '实验装置.png'), 'login_assets'),

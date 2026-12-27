@@ -3,12 +3,12 @@
 import os
 
 from PyQt5.QtWidgets import (
-    QDialog, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
-    QPushButton, QWidget, QGroupBox, QMessageBox, QFrame,
+    QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
+    QPushButton, QWidget, QMessageBox, QFrame,
     QCheckBox, QSizePolicy,
 )
 from PyQt5.QtCore import Qt, QTimer
-from PyQt5.QtGui import QFont, QPixmap
+from PyQt5.QtGui import QPainter, QPen, QPixmap
 
 try:
     from .user_manager import UserManager
@@ -16,86 +16,130 @@ except ImportError:
     from user_manager import UserManager
 
 try:
-    from .ui_utils import apply_adaptive_size
+    from .ui_utils import apply_adaptive_size, app_icon, FormDialog
 except ImportError:
-    from ui_utils import apply_adaptive_size
+    from ui_utils import apply_adaptive_size, app_icon, FormDialog
 
 LOGIN_STYLE = """
 QDialog {
-    background-color: #F2F5F9;
-}
-QGroupBox#loginForm {
-    color: #0D1E33;
-    font-size: 14px;
-    font-weight: bold;
-    border: 1px solid #DCE5F0;
-    border-radius: 8px;
-    margin-top: 14px;
-    padding: 24px 20px 16px 20px;
     background-color: #FFFFFF;
+    color: #202B30;
+    font-family: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", sans-serif;
+    font-size: 13px;
 }
-QGroupBox#loginForm::title {
-    subcontrol-origin: margin;
-    left: 16px;
-    padding: 0 8px;
-    color: #24578F;
+QFrame#brandPanel {
+    background-color: #202B30;
+    border: none;
+}
+QLabel#titleLabel {
+    color: #FFFFFF;
+    font-size: 24px;
+    font-weight: 700;
+}
+QLabel#brandSub {
+    color: #D6DEEA;
+    font-size: 13px;
+}
+QLabel#diagramTitle {
+    color: #E8EEF7;
+    font-size: 13px;
+    font-weight: 700;
+}
+QFrame#diagramFrame {
+    background-color: #FFFFFF;
+    border: 1px solid #2A3B55;
+    border-radius: 8px;
+}
+QFrame#formPanel {
+    background-color: #FFFCF6;
+    border: none;
+}
+QLabel#formTitle {
+    color: #202B30;
+    font-size: 22px;
+    font-weight: 700;
+}
+QLabel#inputLabel {
+    color: #202B30;
+    font-size: 13px;
+    font-weight: 700;
 }
 QLineEdit {
     background-color: #FFFFFF;
-    border: 1px solid #DCE5F0;
+    border: 1px solid #D4CBBC;
     border-radius: 6px;
     padding: 10px 14px;
-    color: #0D1E33;
-    font-size: 13px;
+    color: #202B30;
+    font-size: 14px;
+    min-height: 22px;
 }
 QLineEdit:focus {
-    border-color: #24578F;
+    border-color: #0F766E;
     background-color: #FFFFFF;
 }
 QPushButton#loginBtn {
-    background-color: #24578F;
+    background-color: #0F766E;
     color: #FFFFFF;
     border: none;
     border-radius: 6px;
-    padding: 10px 0;
-    font-size: 14px;
-    font-weight: bold;
-    letter-spacing: 5px;
+    padding: 6px 0;
+    font-size: 15px;
+    font-weight: 700;
+    min-height: 36px;
 }
-QPushButton#loginBtn:hover {
-    background-color: #1B487D;
-}
-QPushButton#loginBtn:pressed {
-    background-color: #1B487D;
-}
-QLabel#titleLabel {
-    color: #172E49;
-    font-size: 28px;
-    font-weight: bold;
-}
-QLabel#hintLabel {
-    color: #0D1E33;
+QPushButton#loginBtn:hover { background-color: #0C655E; }
+QPushButton#loginBtn:pressed { background-color: #0B4F4A; }
+QCheckBox {
+    color: #202B30;
     font-size: 13px;
+    spacing: 6px;
 }
-QLabel#inputLabel {
-    color: #0D1E33;
+QCheckBox::indicator {
+    width: 16px; height: 16px;
+    border: 1px solid #D4CBBC;
+    border-radius: 3px;
+    background: #FFFFFF;
+}
+QCheckBox:focus { color:#075B58; text-decoration:underline; }
+QCheckBox::indicator:checked {
+    background: #0F766E;
+    border-color: #0F766E;
+}
+QPushButton#registerLink {
+    background: transparent;
+    border: none;
+    color: #0F766E;
     font-size: 13px;
-    font-weight: bold;
-    padding: 0 2px;
+    font-weight: 600;
+    padding: 4px 0;
 }
-QFrame#dividerLine {
-    background-color: #DCE5F0;
-    max-height: 1px;
-}
+QPushButton#registerLink:hover { color: #0C655E; }
+QPushButton#registerLink:focus { border: 1px solid #0F766E; }
+QPushButton#loginBtn:focus { background: #075B58; border: 2px solid #55C8B8; }
 """
 
 
-class LoginDialog(QDialog):
+class LoginOption(QCheckBox):
+    """样式表覆盖了系统勾号，补回选中标记。"""
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self.isChecked():
+            painter = QPainter(self)
+            painter.setRenderHint(QPainter.Antialiasing)
+            painter.setPen(QPen(Qt.white, 2, Qt.SolidLine, Qt.RoundCap))
+            y = self.height() // 2
+            painter.drawLine(4, y, 8, y + 3)
+            painter.drawLine(8, y + 3, 14, y - 4)
+
+
+class LoginDialog(FormDialog):
     """用户登录对话框"""
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("声速测量实验上位机 - 登录")
+        self.setWindowIcon(app_icon())
+        self.setWindowTitle("温频可控声速测量系统 - 登录")
         # 自适应屏幕：按可用区域计算（上限即原固定尺寸 1000×660，小屏自动收缩）
         apply_adaptive_size(self, min_w=820, min_h=560, max_w=1000, max_h=660, fix=True)
         self.setStyleSheet(LOGIN_STYLE)
@@ -108,38 +152,62 @@ class LoginDialog(QDialog):
         self._load_device_images()
 
     def _setup_ui(self):
-        main_layout = QVBoxLayout(self)
-        main_layout.setContentsMargins(30, 16, 30, 12)
-        main_layout.setSpacing(8)
+        main_layout = QHBoxLayout(self)
+        main_layout.setContentsMargins(0, 0, 0, 0)
+        main_layout.setSpacing(0)
 
-        # ── 顶部：登录表单（紧凑横排） ──
-        top_widget = QWidget()
-        top_layout = QHBoxLayout(top_widget)
-        top_layout.setContentsMargins(0, 0, 0, 0)
-        top_layout.setSpacing(24)
+        brand = QFrame()
+        brand.setObjectName("brandPanel")
+        brand.setMinimumWidth(420)
+        brand_layout = QVBoxLayout(brand)
+        brand_layout.setContentsMargins(28, 28, 28, 24)
+        brand_layout.setSpacing(12)
 
-        # 标题区
-        title_widget = QWidget()
-        title_layout = QVBoxLayout(title_widget)
-        title_layout.setContentsMargins(0, 4, 0, 0)
-        title_layout.setSpacing(0)
-        title = QLabel("声速测量实验")
+        logo = QLabel()
+        logo.setObjectName("brandIcon")
+        logo.setPixmap(self.windowIcon().pixmap(64, 64))
+        brand_layout.addWidget(logo, 0, Qt.AlignLeft)
+
+        title = QLabel("温频可控声速测量系统")
         title.setObjectName("titleLabel")
-        title_layout.addWidget(title)
-        subtitle = QLabel("Acoustic Velocity Measurement")
-        subtitle.setStyleSheet("color: #203C58; font-size: 13px; letter-spacing: 1px;")
-        title_layout.addWidget(subtitle)
-        top_layout.addWidget(title_widget)
+        title.setWordWrap(True)
+        title.setMinimumWidth(280)
+        brand_layout.addWidget(title)
+        subtitle = QLabel("驻波法采集 · 极值读数 · 不确定度评估")
+        subtitle.setObjectName("brandSub")
+        subtitle.setWordWrap(True)
+        brand_layout.addWidget(subtitle)
 
-        top_layout.addStretch()
+        diag_title = QLabel("实验装置示意图")
+        diag_title.setObjectName("diagramTitle")
+        brand_layout.addSpacing(8)
+        brand_layout.addWidget(diag_title)
 
-        # 表单区域
-        form_group = QGroupBox("用户登录")
-        form_group.setObjectName("loginForm")
-        form_group.setFixedWidth(400)
-        form_layout = QVBoxLayout(form_group)
-        form_layout.setContentsMargins(8, 8, 8, 8)
-        form_layout.setSpacing(8)
+        image_frame = QFrame()
+        image_frame.setObjectName("diagramFrame")
+        image_frame_layout = QVBoxLayout(image_frame)
+        image_frame_layout.setContentsMargins(10, 10, 10, 10)
+        self.device_image = QLabel()
+        self.device_image.setAccessibleName("实验装置图，标有信号发生器、温控系统、驻波管和传声器小车")
+        self.device_image.setAlignment(Qt.AlignCenter)
+        self.device_image.setStyleSheet("border: none; background: transparent;")
+        self.device_image.setMinimumSize(1, 1)
+        self.device_image.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
+        image_frame_layout.addWidget(self.device_image)
+        brand_layout.addWidget(image_frame, 1)
+        main_layout.addWidget(brand, 5)
+
+        form_panel = QFrame()
+        form_panel.setObjectName("formPanel")
+        form_layout = QVBoxLayout(form_panel)
+        form_layout.setContentsMargins(36, 16, 36, 40)
+        form_layout.setSpacing(10)
+        form_layout.addStretch()
+
+        form_title = QLabel("用户登录")
+        form_title.setObjectName("formTitle")
+        form_layout.addWidget(form_title)
+        form_layout.addSpacing(8)
 
         user_label = QLabel("用户名")
         user_label.setObjectName("inputLabel")
@@ -154,89 +222,42 @@ class LoginDialog(QDialog):
         self.pwd_edit = QLineEdit()
         self.pwd_edit.setPlaceholderText("请输入密码")
         self.pwd_edit.setEchoMode(QLineEdit.Password)
-        self.pwd_edit.returnPressed.connect(self._do_login)
         form_layout.addWidget(self.pwd_edit)
 
-        form_layout.addSpacing(4)
-
-        login_btn = QPushButton("登  录")
+        form_layout.addSpacing(6)
+        login_btn = QPushButton("登录")
         login_btn.setObjectName("loginBtn")
+        login_btn.setFixedHeight(48)
         login_btn.setCursor(Qt.PointingHandCursor)
         login_btn.clicked.connect(self._do_login)
         form_layout.addWidget(login_btn)
 
         bottom_row = QHBoxLayout()
-        bottom_row.setSpacing(8)
-        self.remember_check = QCheckBox("记住我")
-        self.remember_check.setStyleSheet("""
-            QCheckBox {
-                color: #0D1E33; font-size: 13px; spacing: 4px;
-            }
-            QCheckBox::indicator {
-                width: 14px; height: 14px;
-                border: 1px solid #DCE5F0;
-                border-radius: 3px;
-                background: #FFFFFF;
-            }
-            QCheckBox::indicator:checked {
-                background: #24578F; border-color: #24578F;
-            }
-        """)
+        bottom_row.setSpacing(14)
+        self.remember_check = LoginOption("记住用户名")
+        self.remember_check.setToolTip("仅填入用户名，下次仍需输入密码")
         bottom_row.addWidget(self.remember_check)
+        self.auto_login_check = LoginOption("自动登录")
+        self.auto_login_check.setToolTip("仅限当前 Windows 用户，7 天内有效。请勿在共用账号上启用。退出登录即可取消。")
+        bottom_row.addWidget(self.auto_login_check)
         bottom_row.addStretch()
         register_btn = QPushButton("注册新用户")
+        register_btn.setObjectName("registerLink")
         register_btn.setCursor(Qt.PointingHandCursor)
-        register_btn.setStyleSheet("""
-            QPushButton {
-                background: transparent; border: none;
-                color: #24578F; font-size: 13px; text-decoration: underline;
-            }
-            QPushButton:hover { color: #1B487D; }
-        """)
         register_btn.clicked.connect(self._show_register)
         bottom_row.addWidget(register_btn)
         form_layout.addLayout(bottom_row)
-
-        hint = QLabel("默认账户  admin  /  admin123")
-        hint.setObjectName("hintLabel")
-        hint.setAlignment(Qt.AlignCenter)
-        form_layout.addWidget(hint)
-
-        top_layout.addWidget(form_group)
-        top_layout.addStretch()
-
-        main_layout.addWidget(top_widget)
-
-        # ── 底部：实验装置图 ──
-        diagram_widget = QWidget()
-        diagram_layout = QVBoxLayout(diagram_widget)
-        diagram_layout.setContentsMargins(0, 4, 0, 0)
-        diagram_layout.setSpacing(4)
-
-        diag_title = QLabel("实验装置示意图")
-        diag_title.setStyleSheet("color: #24578F; font-size: 13px; font-weight: bold;")
-        diagram_layout.addWidget(diag_title)
-
-        image_frame = QFrame()
-        image_frame.setStyleSheet("""
-            QFrame {
-                background-color: #FFFFFF;
-                border: 1px solid #DCE5F0;
-                border-radius: 8px;
-            }
-        """)
-        image_frame_layout = QVBoxLayout(image_frame)
-        image_frame_layout.setContentsMargins(8, 8, 8, 8)
-
-        self.device_image = QLabel()
-        self.device_image.setAlignment(Qt.AlignCenter)
-        self.device_image.setStyleSheet("border: none; background: transparent;")
-        self.device_image.setMinimumSize(1, 1)  # 不按原图尺寸撑大布局
-        self.device_image.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
-        image_frame_layout.addWidget(self.device_image)
-
-        diagram_layout.addWidget(image_frame, 1)
-        main_layout.addWidget(diagram_widget, 1)
+        form_layout.addStretch()
+        self.setTabOrder(self.user_edit, self.pwd_edit)
+        self.setTabOrder(self.pwd_edit, login_btn)
+        self.setTabOrder(login_btn, self.remember_check)
+        self.setTabOrder(self.remember_check, self.auto_login_check)
+        self.setTabOrder(self.auto_login_check, register_btn)
+        remembered = self.user_manager.remembered_user()
+        self.remember_check.setChecked(bool(remembered))
+        self.user_edit.setText(remembered["username"] if remembered else self.user_manager.DEFAULT_USERNAME)
+        self.pwd_edit.setFocus()
+        main_layout.addWidget(form_panel, 4)
 
     def _load_device_images(self):
         """加载实验装置图（保存原图，显示时按可用区域等比缩放）"""
@@ -277,6 +298,14 @@ class LoginDialog(QDialog):
         # 布局稳定后再按可用区域缩放装置图
         QTimer.singleShot(0, self._fit_device_image)
 
+    def authenticate(self, *, allow_auto):
+        """启动时仅尝试一次，退出和切换一律返回手动登录。"""
+        if allow_auto:
+            self.logged_in_user = self.user_manager.restore_session()
+            if self.logged_in_user:
+                return True
+        return self.exec_() == self.Accepted and self.logged_in_user is not None
+
     def _do_login(self):
         """执行登录验证"""
         username = self.user_edit.text().strip()
@@ -289,10 +318,14 @@ class LoginDialog(QDialog):
             QMessageBox.warning(self, "提示", "请输入密码")
             return
 
-        success, msg, user_info = self.user_manager.login(username, password)
+        auto = self.auto_login_check.isChecked()
+        success, msg, user_info = self.user_manager.login(username, password, auto_login=auto)
         if success:
-            # 处理"记住我"
-            self.user_manager.set_auto_login(username, self.remember_check.isChecked())
+            self.pwd_edit.clear()
+            if auto and not self.user_manager.session_saved:
+                self.auto_login_check.setChecked(False)
+                QMessageBox.information(self, "已登录", "无法安全保存会话，下次请手动登录。")
+            self.user_manager.remember_username(username, self.remember_check.isChecked())
             self.logged_in_user = user_info
             self.accept()
         else:
@@ -302,70 +335,88 @@ class LoginDialog(QDialog):
 
     def _show_register(self):
         """显示注册对话框"""
-        dlg = QDialog(self)
+        dlg = FormDialog(self)
         dlg.setWindowTitle("注册新用户")
-        apply_adaptive_size(dlg, min_w=340, min_h=340, max_w=400, max_h=380, fix=True)
+        apply_adaptive_size(dlg, min_w=400, min_h=480, max_w=460, max_h=540, fix=True)
         dlg.setStyleSheet("""
             QDialog {
-                background-color: #FFFFFF;
-                color: #0D1E33;
+                background-color: #F5F7FB;
+                color: #202B30;
+                font-family: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", sans-serif;
+                font-size: 13px;
             }
             QLabel {
-                color: #0D1E33;
+                color: #202B30;
                 font-size: 13px;
-                font-weight: bold;
+                font-weight: 700;
+            }
+            QLabel#regTitle {
+                color: #202B30;
+                font-size: 20px;
+                font-weight: 700;
             }
             QLineEdit {
                 background-color: #FFFFFF;
-                border: 1px solid #DCE5F0;
+                border: 1px solid #D4CBBC;
                 border-radius: 6px;
                 padding: 8px 12px;
-                color: #0D1E33;
-                font-size: 13px;
+                color: #202B30;
+                font-size: 14px;
+                min-height: 22px;
             }
-            QLineEdit:focus { border-color: #24578F; }
+            QLineEdit:focus { border-color: #0F766E; }
             QPushButton#regBtn {
-                background-color: #24578F;
+                background-color: #0F766E;
                 color: #FFFFFF;
-            QPushButton#cancelBtn {
-                background: transparent;
-                border: 1px solid #DCE5F0;
+                border: none;
                 border-radius: 6px;
-                padding: 10px 0;
-                color: #0D1E33;
-                font-size: 13px;
+                padding: 8px 0;
+                font-size: 14px;
+                font-weight: 700;
             }
-            QPushButton#cancelBtn:hover { border-color: #718096; color: #0D1E33; }
+            QPushButton#regBtn:hover { background-color: #0C655E; }
+            QPushButton#cancelBtn {
+                background: #FFFFFF;
+                border: 1px solid #D4CBBC;
+                border-radius: 6px;
+                padding: 8px 0;
+                color: #202B30;
+                font-size: 14px;
+            }
+            QPushButton#cancelBtn:hover { border-color: #0F766E; color: #0F766E; }
         """)
 
         layout = QVBoxLayout(dlg)
         layout.setContentsMargins(28, 24, 28, 24)
-        layout.setSpacing(12)
+        layout.setSpacing(8)
 
         title = QLabel("注册新用户")
-        title.setStyleSheet("color: #24578F; font-size: 18px; font-weight: bold;")
-        title.setAlignment(Qt.AlignCenter)
+        title.setObjectName("regTitle")
+        title.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         layout.addWidget(title)
+        layout.addSpacing(6)
 
-        layout.addSpacing(8)
-
-        layout.addWidget(QLabel("用户名"))
+        user_label = QLabel("用户名")
+        layout.addWidget(user_label)
         user_edit = QLineEdit()
         user_edit.setPlaceholderText("2-20位字母/数字/下划线")
         layout.addWidget(user_edit)
 
-        layout.addWidget(QLabel("显示名称（可选）"))
+        name_label = QLabel("显示名称（可选）")
+        layout.addWidget(name_label)
         name_edit = QLineEdit()
         name_edit.setPlaceholderText("用于显示的昵称")
         layout.addWidget(name_edit)
 
-        layout.addWidget(QLabel("密码"))
+        pwd_label = QLabel("密码")
+        layout.addWidget(pwd_label)
         pwd_edit = QLineEdit()
         pwd_edit.setPlaceholderText("4-32位")
         pwd_edit.setEchoMode(QLineEdit.Password)
         layout.addWidget(pwd_edit)
 
-        layout.addWidget(QLabel("确认密码"))
+        pwd2_label = QLabel("确认密码")
+        layout.addWidget(pwd2_label)
         pwd2_edit = QLineEdit()
         pwd2_edit.setPlaceholderText("再次输入密码")
         pwd2_edit.setEchoMode(QLineEdit.Password)
@@ -398,6 +449,7 @@ class LoginDialog(QDialog):
             success, msg = self.user_manager.register(username, password, display_name)
             if success:
                 QMessageBox.information(dlg, "注册成功", msg)
+                self.auto_login_check.setChecked(False)
                 self.user_edit.setText(username)
                 self.pwd_edit.setText(password)
                 self.pwd_edit.setFocus()

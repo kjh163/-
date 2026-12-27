@@ -451,7 +451,8 @@ class RAGManager:
             # 格式化输出（简洁，不标注编号）
             context_parts = []
             for result, text in zip(results, compressed_texts):
-                context_parts.append(text)
+                source = os.path.basename(result.get("source") or "") or "未记录"
+                context_parts.append(f"来源　{source}\n{text}")
 
             return "\n\n".join(context_parts)
 

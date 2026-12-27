@@ -98,26 +98,17 @@ class FittingThread:
                 if temperature is not None and frequency and frequency > 0:
                     theoretical_wavelength = self.speed_of_sound_cm_s(temperature) / frequency
 
-                # 周期：检测值（对齐数据），不稳时回退
-                fit_period = period  # 1.03 倍数统一在下方应用
+                # 周期只采用实测峰间距。理论波长仅写入对照字段，不回写检测结果。
+                fit_period = period
                 source = "检测周期"
+                if fit_period <= 0:
+                    if self.on_error:
+                        self.on_error("未能从实测波形得到稳定周期")
+                    return
                 if len(peak_distances) >= 2:
                     cv = np.std(peak_distances, ddof=1) / np.mean(peak_distances)
-                    if cv > 0.20 and theoretical_wavelength:
-                        fit_period = theoretical_wavelength / 2.0
-                        source = f"理论周期(CV={cv:.2f})"
-                elif theoretical_wavelength:
-                    fit_period = theoretical_wavelength / 2.0
-                    source = "理论周期"
-
-                # 理论周期强校验：检测周期偏离理论>30%则强制使用理论值
-                if theoretical_wavelength and theoretical_wavelength > 0:
-                    theo_half = theoretical_wavelength / 2.0
-                    if fit_period < theo_half * 0.7 or fit_period > theo_half * 1.3:
-                        print(f"[拟合调试] 检测周期({fit_period:.2f})偏离理论({theo_half:.2f})>30%，强制修正",
-                              flush=True)
-                        fit_period = theo_half
-                        source = f"理论周期(偏离修正)"
+                    if cv > 0.20:
+                        source = f"检测周期(CV={cv:.2f}，未用理论值替换)"
 
                 # 峰过滤：按修正后的周期剔除间距异常的假峰（双重峰问题）
                 if len(peak_indices) >= 2 and fit_period > 0:
@@ -141,8 +132,6 @@ class FittingThread:
                 if len(peak_distances) > 0:
                     print(f"[拟合调试] 最高点间距: {[f'{d:.1f}' for d in peak_distances]}")
 
-                # 周期微调：统一放大 3%
-                fit_period = fit_period * 1.03
                 volt_mean = np.mean(voltage)
                 volt_std = np.std(voltage)
                 # 过滤超过 3σ 的野点后取平均
@@ -165,7 +154,7 @@ class FittingThread:
                     v_cv = np.std(v_dists, ddof=1)/np.mean(v_dists) if len(v_dists)>=2 else 1
                     p_cv = np.std(peak_distances, ddof=1)/np.mean(peak_distances) if len(peak_distances)>=2 else 1
                     if v_cv < p_cv or len(v_idx) >= len(peak_indices):
-                        fit_period = float(np.median(v_dists)) * 1.03
+                        fit_period = float(np.median(v_dists))
                         peak_distances = v_dists
                         source = "谷底间距"
 
@@ -349,10 +338,10 @@ class FittingThread:
                                     return c + a1*np.cos(2*np.pi*x/p + phi1)
                                 c0 = float(np.mean(voltage))
                                 a0 = float(np.std(voltage))
-                                if theoretical_wavelength and theoretical_wavelength > 0:
-                                    p0 = theoretical_wavelength / 2.0
+                                if fit_period and fit_period > 0:
+                                    p0 = fit_period
                                 else:
-                                    p0 = fit_period / 1.03
+                                    p0 = max((distance[-1] - distance[0]) / 4.0, 1.0)
                                 popt, _ = curve_fit(_cos1, distance, voltage,
                                                     p0=[c0, a0, p0, 0.0], maxfev=5000)
                                 fit_curve = _cos1(distance, *popt)
@@ -394,7 +383,9 @@ class FittingThread:
                     "frequency_hz": derived_freq,
                     "fundamental_freq": 1.0 / fit_period if fit_period > 0 else 0,
                     "fundamental_period": fit_period,
-                    "wavelength": theoretical_wavelength or fit_period,
+                    "wavelength": (2.0 * fit_period) if fit_period else None,
+                    "theoretical_wavelength": theoretical_wavelength,
+                    "measured": True,
                     "peak_voltage": avg_peak,
                     "valley_voltage": avg_valley,
                     "center": center,
@@ -512,9 +503,6 @@ class FittingThread:
             expected_period = self.calibrated_speed / frequency
         elif fft_period and fft_period > 0:
             expected_period = fft_period
-        elif frequency and frequency > 0:
-            # 用默认温度 25C 估算
-            expected_period = self.speed_of_sound_cm_s(25.0) / frequency
         else:
             expected_period = None
 

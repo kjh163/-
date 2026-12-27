@@ -42,7 +42,8 @@ if getattr(sys, "frozen", False):
     from PyQt5.QtCore import QStandardPaths
     USER_ROOT, DATA_DIR = _portable_paths(
         os.environ.get("LOCALAPPDATA"),
-        QStandardPaths.writableLocation(QStandardPaths.DocumentsLocation),
+        # 自检无需探测或创建用户的实验记录目录。
+        None if "--smoke-check" in sys.argv else QStandardPaths.writableLocation(QStandardPaths.DocumentsLocation),
         Path(sys.executable).parent,
     )
     os.environ.setdefault("MPLCONFIGDIR", str(USER_ROOT / "matplotlib"))

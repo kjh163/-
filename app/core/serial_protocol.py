@@ -62,6 +62,18 @@ class SerialProtocol:
         ports = serial.tools.list_ports.comports()
         return [port.device for port in ports]
 
+    @staticmethod
+    def list_port_info() -> list:
+        """返回串口名、描述和硬件标识，供界面判断是否像实验仪器。"""
+        info = []
+        for port in serial.tools.list_ports.comports():
+            info.append({
+                "device": port.device,
+                "description": port.description or "",
+                "hwid": port.hwid or "",
+            })
+        return info
+
     def connect(self, port: str, baudrate: int = 9600) -> bool:
         """打开串口"""
         try:
@@ -249,14 +261,20 @@ class SerialProtocol:
                     data = self.serial_port.read(self.serial_port.in_waiting)
                     with self.read_lock:
                         self.buffer.extend(data)
+                        if len(self.buffer) > 65536:
+                            self.buffer[:] = self.buffer[-4096:]
                         # 解析帧（必须在同一把锁里，否则和 clear_buffer 抢缓冲区）
                         self._parse_frames()
                 else:
+                    if self.serial_port and not self.serial_port.is_open:
+                        raise OSError("串口已关闭")
                     time.sleep(0.05)  # 空闲时降低轮询频率，不影响数据接收
             except Exception as e:
                 if self.on_error and self.running:
                     self.on_error(f"读取错误: {str(e)}")
-                time.sleep(0.1)
+                self.is_connected = False
+                self.running = False
+                return
 
     def _parse_frames(self):
         """解析接收帧（0x01：声压+时间；0x02：声压+时间+带符号距离）。"""

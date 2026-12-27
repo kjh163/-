@@ -128,6 +128,9 @@ def test_three_ports_manual_apply_import_and_unplug(devices):
     assert w.serial_protocol.is_connected and w.sig_apply_btn.isEnabled()
     ports.append("COM5")
     w._auto_refresh_ports()
+    combo, button, _ = w._device_rows["temp"]
+    assert combo.currentText() == "COM5"
+    assert button.text() == "重连"
     connect(w, "temp", "COM5")
     wait_for(w.temp_apply_btn.isEnabled)
     w.close()

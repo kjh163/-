@@ -64,6 +64,7 @@ print("[run.py] 环境变量已设置", file=sys.stderr, flush=True)
 parser = argparse.ArgumentParser(description="声速测量实验上位机")
 parser.add_argument("--correction", "-c", type=str, default=None,
                     help="设置修正值（写入 config/app.json），例如: -c 0.00857")
+parser.add_argument("--smoke-check", action="store_true", help="启动自检：验证新构建界面初始化后立即退出")
 _args = parser.parse_args()
 
 if _args.correction is not None:
@@ -79,34 +80,122 @@ if _args.correction is not None:
         print(f"[run.py] 错误: 修正值必须是数字，收到: {_args.correction}", file=sys.stderr, flush=True)
         sys.exit(1)
 
+import traceback
 from PyQt5.QtWidgets import QApplication
 from PyQt5.QtCore import Qt
-from PyQt5.QtGui import QFont, QIcon
-from core.login_dialog import LoginDialog
-from core.user_manager import UserManager
-from core.theme import THEME
+from PyQt5.QtGui import QFont
+from core.ui_utils import app_icon
+from core.startup_ui import (
+    APP_BUILD_TAG,
+    StartupSplash,
+    show_startup_error_dialog,
+    write_startup_log,
+)
 
 if __name__ == "__main__":
     QApplication.setAttribute(Qt.AA_EnableHighDpiScaling, True)
     QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps, True)
 
+    if sys.platform == "win32":
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Acoustics.SoundSpeed.Workbench")
     app = QApplication(sys.argv)
     app.setFont(QFont("Microsoft YaHei", 11))
-    app.setStyleSheet(THEME)
-    app.setWindowIcon(QIcon(os.path.join(os.path.dirname(__file__), "packaging", "acoustic.ico")))
+    app.setWindowIcon(app_icon())
 
-    while True:
-        if not UserManager().get_auto_login():
+    def _excepthook(exc_type, exc_val, exc_tb):
+        detail = "".join(traceback.format_exception(exc_type, exc_val, exc_tb))
+        log_path = write_startup_log("未捕获运行异常", detail)
+        if _args.smoke_check:
+            sys.exit(1)
+        else:
+            show_startup_error_dialog(
+                "程序运行异常",
+                "程序遇到未预期的错误，详细技术信息已写入启动日志。可先查看日志，需要时再展开详细信息。",
+                detail,
+                log_path,
+            )
+
+    sys.excepthook = _excepthook
+
+    splash = None
+    try:
+        if not _args.smoke_check:
+            splash = StartupSplash()
+            splash.show()
+            splash.set_status("正在加载主题与用户配置…", 30)
+
+        from core.theme import THEME
+        from core.login_dialog import LoginDialog
+
+        app.setStyleSheet(THEME)
+
+        # 打包登录验收沿用自检目录和离线设备，走完整的登录与退出循环。
+        if _args.smoke_check and os.environ.get("ACOUSTICS_LOGIN_SMOKE") != "1":
+            from core.main_window import PreviewWindow
             login = LoginDialog()
-            if login.exec_() != LoginDialog.Accepted:
+            login.setAttribute(Qt.WA_DontShowOnScreen, True)
+            login.show()
+            win = PreviewWindow(offline=True)
+            for widget in (app, login, win):
+                sizes = {size.width() for size in widget.windowIcon().availableSizes()}
+                if not {16, 32, 48, 256}.issubset(sizes):
+                    raise RuntimeError("应用图标资源不完整")
+            login.close()
+            win.setAttribute(Qt.WA_DontShowOnScreen, True)
+            win.resize(1280, 800)
+            win.show()
+            app.processEvents()
+            from experiment_report.ui import ExperimentReportDialog
+            report = ExperimentReportDialog(win)
+            report.setAttribute(Qt.WA_DontShowOnScreen, True)
+            report.show()
+            report.tabs.setCurrentWidget(report.score_view)
+            app.processEvents()
+            if "暂不计分" not in report._generate_html():
+                raise RuntimeError("空报告自检失败")
+            report.close()
+            print(f"SMOKE_OK build={APP_BUILD_TAG} title={win.windowTitle()}", flush=True)
+            win.close()
+            sys.exit(0)
+
+        first_launch = True
+        while True:
+            if splash is not None:
+                splash.hide()
+            login = LoginDialog()
+            if not login.authenticate(allow_auto=first_launch):
                 break
+            if splash is not None:
+                splash.show()
+                splash.set_status("正在初始化波形工作台与分析引擎…", 75)
 
-        from core.main_window import PreviewWindow
-        window = PreviewWindow()
-        window.showMaximized()
-        app.exec_()
-        if not window.logout_requested:
-            break
-        window.deleteLater()
+            from core.main_window import PreviewWindow
+            first_launch = False
+            window = PreviewWindow(offline=_args.smoke_check, username=login.logged_in_user["username"])
+            login.deleteLater()
+            if splash is not None:
+                splash.set_status("准备就绪", 100)
+                splash.close()
+                splash = None
+            window.showMaximized()
+            app.exec_()
+            if not window.logout_requested:
+                break
+            window.deleteLater()
 
-    sys.exit(0)
+        sys.exit(0)
+    except Exception:
+        if splash is not None:
+            splash.close()
+        detail = traceback.format_exc()
+        log_path = write_startup_log("启动失败", detail)
+        if _args.smoke_check:
+            sys.exit(1)
+        show_startup_error_dialog(
+            "启动失败 — 温频可控声速测量系统",
+            "程序未能打开测量工作台。请先查看启动日志；如需技术堆栈，可展开详细信息。",
+            detail,
+            log_path,
+        )
+        sys.exit(1)

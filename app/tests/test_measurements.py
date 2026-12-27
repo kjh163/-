@@ -6,8 +6,10 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import numpy as np
 import pytest
-from PyQt5.QtCore import Qt
-from PyQt5.QtWidgets import QApplication, QDialog, QFileDialog, QTableWidget
+from PyQt5.QtCore import QPoint, Qt
+from PyQt5.QtGui import QFontDatabase, QWheelEvent
+from PyQt5.QtTest import QTest
+from PyQt5.QtWidgets import QApplication, QDialog, QFileDialog, QLabel, QTableWidget
 
 from core.main_window import PreviewWindow, THEME
 from core.measurements import detect_extrema, read_waveform, make_group
@@ -46,6 +48,10 @@ def test_group_uses_only_minima():
 @pytest.fixture(scope="module")
 def app():
     qt = QApplication.instance() or QApplication([])
+    # Windows 的 offscreen 插件可能没有任何字体，空字库会将所有数字按全角计算。
+    if os.name == "nt" and not QFontDatabase().families():
+        for name in ("msyh.ttc", "msyhbd.ttc", "consola.ttf", "consolab.ttf"):
+            QFontDatabase.addApplicationFont(str(Path(os.environ["SystemRoot"]) / "Fonts" / name))
     qt.setStyleSheet(THEME)
     return qt
 
@@ -74,8 +80,11 @@ def test_demo_and_averages(window):
     w._send_estop()
     assert row(w.min_table, 2) == [''] * 4
     w.max_table.item(2, 0).setText('145.31')
-    assert row(w.max_table, 7)[0] == '144.0'
-    assert row(w.min_table, 7)[0] == '83.5'
+    # 独立手填的不完整行不能和导入波形共同平均。
+    assert row(w.max_table, 7)[0] == row(w.min_table, 7)[0] == ""
+    w._select_mean(1)
+    assert row(w.max_table, 7)[0] == "142.7"
+    assert row(w.min_table, 7)[0] == "83.5"
     w.max_table.item(2, 0).setText('nan')
     assert row(w.max_table, 2)[0] == '145.3'
     w._clear_data()
@@ -199,20 +208,110 @@ def test_layout_and_recorded_positions(window, app):
     w = window
     w._start_import_playback(*read_waveform(DEMO_REPLAY_CSV), duration_ms=0)
     w.show()
+    QTest.qWait(50)
+
     for size in [(1366, 720), (1024, 650), (780, 620), (1920, 1080)]:
         w.resize(*size)
+        # 跨过窄屏断点时，Qt 会在波形重绘后再更新滚动页的最小高度。
         app.processEvents()
+        for _ in range(20):
+            if w.record_group_btn.y() > w.max_table.geometry().bottom():
+                break
+            QTest.qWait(20)
+        assert w.canvas.width() > 250
+        assert w.analysis_panel.isVisible()
+        assert w.alert_label.isVisible()
+        assert "不像实验仪器" not in w.alert_label.text()
         for table in w.reading_tables:
+            assert table.isVisible()
             header = table.verticalHeader()
-            assert header.defaultAlignment() == Qt.AlignCenter
+            assert header.defaultAlignment() == Qt.AlignLeft | Qt.AlignVCenter
             for r in range(table.rowCount()):
                 text_width = header.fontMetrics().horizontalAdvance(table.verticalHeaderItem(r).text())
-                assert header.width() - text_width >= 24
-            rect = table.visualItemRect(table.item(7, 3))
-            assert table.viewport().rect().contains(rect)
+                assert header.width() - text_width >= 4
+            assert table.viewport().rect().contains(table.visualItemRect(table.item(7, 3)))
         assert w.record_group_btn.y() > w.max_table.geometry().bottom()
-        assert w.canvas.width() > 250
     assert [len(s.get_offsets()) for s in w.ax.collections] == [4, 3]
+
+
+@pytest.mark.parametrize("width", [853, 1024])
+def test_small_workbench_persistent_tables_and_fixed_controls(window, app, width):
+    w = window
+    w.resize(width, 533)
+    w.show()
+    QTest.qWait(50)
+    assert not hasattr(w, "ready_sim_btn") and w.ready_import_btn.isVisible()
+    w._start_import_playback(*read_waveform(DEMO_REPLAY_CSV), duration_ms=0)
+    QTest.qWait(50)
+    scroll = w.work_scroll
+    viewport = scroll.viewport()
+    keys = (w.start_measure_btn, w.stop_measure_btn, w.estop_btn)
+    before = [b.mapTo(w, QPoint()) for b in keys]
+    assert scroll.horizontalScrollBar().maximum() == 0
+    assert w.canvas.isVisible() and w.canvas.height() >= 160
+    for table in w.reading_tables:
+        assert table.isVisible() and (table.rowCount(), table.columnCount()) == (8, 4)
+        top = table.mapTo(viewport, QPoint()).y()
+        assert w.canvas.mapTo(viewport, w.canvas.rect().bottomRight()).y() < top
+        assert top + table.rowHeight(0) * 2 <= viewport.height()
+        assert not table.horizontalScrollBar().maximum() and not table.verticalScrollBar().maximum()
+        for r in range(8):
+            for c in range(4):
+                item = table.item(r, c)
+                assert item.textAlignment() == int(Qt.AlignRight | Qt.AlignVCenter)
+                assert bool(item.flags() & Qt.ItemIsEditable) == (1 <= r <= 6)
+    scroll.ensureWidgetVisible(w.record_group_btn, 0, 8)
+    QTest.qWait(50)
+    for widget in (*w.reading_tables, w.record_group_btn):
+        assert viewport.rect().contains(widget.mapTo(viewport, QPoint()))
+        assert viewport.rect().contains(widget.mapTo(viewport, widget.rect().bottomRight()))
+    assert before == [b.mapTo(w, QPoint()) for b in keys]
+
+
+@pytest.mark.parametrize("width", [853, 1024])
+def test_workbench_wheel_and_full_width_readings(window, app, width):
+    w = window
+    w.resize(width, 533)
+    w.show()
+    QTest.qWait(80)
+    scroll = w.work_scroll
+    viewport = scroll.viewport()
+    top = w._inline_readings.mapTo(viewport, QPoint()).y()
+    w._load_waveform_file(str(DEMO_REPLAY_CSV))
+    w.finish_replay_btn.click()
+    QTest.qWait(150)
+    assert w.mode_label.text() == "文件回放"
+    assert w._inline_readings.mapTo(viewport, QPoint()).y() == top
+    assert w._inline_readings.width() == viewport.width()
+    assert w.analysis_panel.height() == w._chart_card.height()
+    for label in (*w.analysis_panel.values.values(), w.table_result, w.latest_point_label, w.extrema_label):
+        assert label.isVisible() and label.sizeHint().width() <= label.width() + 1
+    bar = scroll.verticalScrollBar()
+    stop = w.estop_btn.mapTo(w, QPoint())
+    limits = w.ax.get_xlim()
+
+    def wheel(target, modifiers=Qt.NoModifier):
+        pos = target.rect().center()
+        app.sendEvent(target, QWheelEvent(pos, target.mapToGlobal(pos), QPoint(), QPoint(0, -120),
+                                          Qt.NoButton, modifiers, Qt.NoScrollPhase, False))
+
+    for target in (w.canvas, w.min_table.viewport(), w.max_table.viewport()):
+        bar.setValue(0)
+        wheel(target)
+        assert bar.value() > 0 and w.ax.get_xlim() == limits
+    for _ in range(10):
+        wheel(w.max_table.viewport())
+    assert bar.value() == bar.maximum()
+    assert viewport.rect().contains(w.record_group_btn.mapTo(viewport, w.record_group_btn.rect().bottomRight()))
+    assert stop == w.estop_btn.mapTo(w, QPoint())
+    record = w.record_group_btn.mapTo(viewport, QPoint())
+    w.min_table.item(6, 3).setText("456.7")
+    QTest.qWait(100)
+    assert not w.record_group_btn.isEnabled()
+    assert w.record_group_btn.mapTo(viewport, QPoint()) == record
+    bar.setValue(0)
+    wheel(w.canvas, Qt.ControlModifier)
+    assert w.ax.get_xlim() != limits and bar.value() == 0
 
 
 def test_stop_playback_and_failed_import_keep_data(window, tmp_path, monkeypatch):
@@ -245,38 +344,33 @@ def test_different_conditions_not_averaged_for_record(window):
 
 
 
-def test_report_scores_follow_original_rules_and_export(app, monkeypatch):
+def test_report_repeated_text_and_ramp_cannot_earn_full_marks(app):
     from experiment_report.ui import ExperimentReportDialog
     from PyQt5.QtWidgets import QTableWidgetItem
     report = ExperimentReportDialog()
     assert not report.input_name.text()
     assert not report.data_table.rowCount()
     assert not report.input_wavelength.text()
-    report._auto_score_and_show()
-    assert report._get_score_summary()['total'] == 0
-    assert report.score_progress.value() == 0
-    assert "得分：19 / 100" in report.comment_edit.toPlainText()
-    report._reset_scores()
+    assert report._get_score_summary()["total"] is None
     report.principle_edit.setPlainText("实验目的与实验原理" * 60)
-    for i, answer in enumerate(report.EQUIPMENT_ANSWERS):
-        report.equipment_table.setItem(i, 1, QTableWidgetItem(answer['name']))
-        report.equipment_table.setItem(i, 3, QTableWidgetItem(report.EQUIPMENT_USAGE_KEYWORDS[i][0]))
+    for i in range(report.equipment_table.rowCount()):
+        for j in (1, 3):
+            report.equipment_table.setItem(i, j, QTableWidgetItem(report.equip_answer_table.item(i, j).text()))
     report.data_table.setRowCount(20)
     for i in range(20):
         report.data_table.setItem(i, 1, QTableWidgetItem(str(i)))
         report.data_table.setItem(i, 2, QTableWidgetItem(str(90 + i)))
     report.input_wavelength.setText("23.4")
     report.conclusion_edit.setPlainText("实验结果和误差分析" * 40)
-    report._auto_score_and_show()
-    assert report._get_score_summary()['total'] == 100
+    s = report._get_score_summary()
+    assert s["total"] < 20 and s["items"][2]["score"] == 0
+    assert not report.input_wavelength.text()
+    assert s["items"][3]["score"] is None
     report.conclusion_edit.clear()
-    monkeypatch.setattr(report, '_export_report', lambda: None)
-    report._score_and_export()
-    assert report.total_score_label.text() == '85.0 / 100'
-    assert report.score_progress.value() == 85
-    assert '85.0 / 100' in report._generate_report_content('report.txt')
-    assert '**85.0**' in report._generate_report_content('report.md')
-    assert '85.0 / 100' in report._generate_report_content('report.html')
+    assert report._get_score_summary()["total"] == s["total"] - 2
+    for ext in ("txt", "md", "html"):
+        content = report._generate_report_content("report." + ext)
+        assert "手录 · 非实测" in content and "待人工评阅" in content
     report.close()
 
 
@@ -314,6 +408,8 @@ def test_peak_only_and_invalid_save(window):
     w._on_record_group_clicked()
     assert not w._data_groups
     w._start_import_playback(*read_waveform(DEMO_REPLAY_CSV), duration_ms=0)
+    assert '第 1 次' in w._group_issue()
+    w.max_table.item(1, 0).setText('')
     with patch.object(w, '_save_to_excel', side_effect=PermissionError("文件正在使用")):
         w._on_record_group_clicked()
     assert '保存失败' in w.reading_status.text()
@@ -322,13 +418,13 @@ def test_peak_only_and_invalid_save(window):
 
 
 @pytest.mark.parametrize("distance", [[0, 1, 4, 6, 8], [8, 6, 4, 1, 0], [1, 2, 2, 3, 0]])
-def test_smooth_line_preserves_samples_and_extrema(window, distance):
+def test_raw_polyline_preserves_samples_and_extrema(window, distance):
     w = window
     pressure = [70, 80, 71, 83, 78]
     w._start_import_playback(distance, pressure, list(range(5)), duration_ms=0)
     x, y = w.ax.lines[0].get_data()
     stride = (len(x) - 1) // 4
-    assert stride >= 4
+    assert stride == 1 and len(x) == len(pressure)
     assert w.ax.lines[0].get_markevery() == stride
     np.testing.assert_allclose(x[::stride], np.array(distance) * 10 + 60)
     np.testing.assert_allclose(y[::stride], pressure)
@@ -338,6 +434,105 @@ def test_smooth_line_preserves_samples_and_extrema(window, distance):
     assert w.voice_data == pressure
     assert w.distance_data == distance
     assert w._extrema == detect_extrema(distance, pressure)
+
+
+def test_source_labels_distinguish_import_simulation_and_measure(window):
+    from core.login_dialog import LoginDialog
+
+    w = window
+    assert w.windowTitle() == "温频可控声速测量系统"
+    assert all(lbl.text() != "科研版" for lbl in w.findChildren(QLabel))
+    login = LoginDialog()
+    assert login.windowTitle() == "温频可控声速测量系统 - 登录"
+    assert any(lbl.text() == "温频可控声速测量系统" for lbl in login.findChildren(QLabel))
+    login.close()
+
+    w._start_import_playback(*read_waveform(DEMO_REPLAY_CSV), duration_ms=0)
+    assert w._data_source == "imported"
+    assert w.analysis_panel.speed_value[2].text() == "声速"
+    assert w.analysis_panel.wave_value[2].text() == "波长 λ"
+    assert w.analysis_panel.unc_value[2].text() == "不确定度"
+    assert not any("模拟" in label.text() for label in w.findChildren(QLabel) if not label.isHidden())
+    assert w.mode_label.text() == "文件回放"
+    assert "非实测" in w._report_data_source()
+    legend = [txt.get_text() for txt in w.ax.get_legend().get_texts()]
+    assert "声压" in legend
+    assert "极小值" in legend
+    assert "极大值" in legend
+    assert not any("实测" in text for text in legend)
+    w._clear_data()
+    assert w._data_source == "none"
+    assert not w.distance_data
+    assert len(w.ax.lines) == 0  # Matplotlib ArtistList: assert zero lines, independent of container type
+
+    w.set_simulation_mode(True)
+    assert w.start_measure_btn.text() == "开始模拟"
+    w.serial_protocol = Mock(is_connected=True)
+    w._start_measurement()
+    assert w.mode_label.text() == "模拟采集中 · 非实测"
+    w.distance_data, w.voice_data, w.time_data = read_waveform(DEMO_REPLAY_CSV)
+    w._stop_measurement()
+    assert w._data_source == "simulated"
+    assert w.analysis_panel.speed_value[2].text() == "模拟声速"
+    legend = [txt.get_text() for txt in w.ax.get_legend().get_texts()]
+    assert "模拟声压" in legend
+    assert "极小值 (模拟)" in legend
+    assert not any(text == "实测声压" or text.endswith("(实测)") for text in legend)
+
+    w.set_simulation_mode(False)
+    w._start_measurement()
+    w.distance_data, w.voice_data, w.time_data = read_waveform(DEMO_REPLAY_CSV)
+    w._stop_measurement()
+    assert w._data_source == "measured"
+    assert w.start_measure_btn.text() == "开始测量"
+    assert w.analysis_panel.speed_value[2].text() == "实测声速"
+    legend = [txt.get_text() for txt in w.ax.get_legend().get_texts()]
+    assert "实测声压" in legend
+    assert "极小值 (实测)" in legend
+
+
+def test_round4_layout_status_icons_and_quality_copy(window, app):
+    w = window
+    w._start_import_playback(*read_waveform(DEMO_REPLAY_CSV), duration_ms=0)
+    w.show()
+    app.processEvents()
+
+    rare = ("▾", "▸", "◂", "□")
+    assert all(ch not in w._sec_devices.toggle_btn.text() for ch in rare)
+    assert not hasattr(w, "readings_toggle_btn")
+    assert w.analysis_panel.speed_value[2].text() == "声速"
+    assert "不等于" in (w.analysis_panel.quality_value[1].toolTip() or w.analysis_panel.toolTip())
+    assert "理论" in (w.analysis_panel.toolTip() or "")
+
+    for size in [(1440, 900), (1280, 800), (1024, 640), (853, 533)]:
+        w.resize(*size)
+        app.processEvents()
+        assert w.estop_btn.isVisible()
+        assert w.start_measure_btn.isVisible()
+        assert w.chart_title_label.isVisible()
+        assert w.analysis_panel.isVisible()
+        assert w.analysis_panel.values["speed"].text()
+        if size[0] < 1080:
+            assert not w._left_scroll.isVisible()
+            assert w.device_strip.isVisible()
+            assert "小车" in w._strip_labels["cart"].text()
+            assert "温控" in w._strip_labels["temp"].text()
+            assert "信号源" in w._strip_labels["sig"].text()
+            assert w.mode_label.text() == "文件回放"
+        else:
+            assert w._left_scroll.isVisible()
+
+    w.resize(853, 533)
+    app.processEvents()
+    w.work_scroll.ensureWidgetVisible(w.record_group_btn, 0, 8)
+    app.processEvents()
+    assert w.estop_btn.isVisible()
+    assert w.canvas.width() > 250
+    assert row(w.min_table, 1)[0] == "83.5"
+    w.work_scroll.verticalScrollBar().setValue(0)
+    app.processEvents()
+    assert all(t.isVisible() for t in w.reading_tables)
+    assert row(w.min_table, 1)[0] == "83.5"
 
 
 def test_replay_redraw_updates_line_without_extra_markers(window):
@@ -351,3 +546,42 @@ def test_replay_redraw_updates_line_without_extra_markers(window):
         np.testing.assert_allclose(line.get_ydata()[::line.get_markevery()], p[:n])
     w.import_data_btn.click()
     assert row(w.min_table, 1)[0] == "83.5"
+
+def test_workbench_one_playback_source_and_matching_controls(window, app):
+    w = window
+    wave = read_waveform(DEMO_REPLAY_CSV)
+    w.show()
+    w._start_import_playback(*wave, duration_ms=60000)
+    w._playback_timer.stop()
+    w._playback_tick()
+    assert w.mode_label.text() == "回放中"
+    assert "回放" not in w.analysis_panel.diag_next.text()
+    assert "显示全部" in w.analysis_panel.diag_next.text()
+    w.finish_replay_btn.click()
+    assert (w.distance_data, w.voice_data, w.time_data) == wave
+
+    def check_controls():
+        app.processEvents()
+        keys = (w.start_measure_btn, w.stop_measure_btn, w.estop_btn)
+        assert {(b.width(), b.height()) for b in keys} == {(112, 44)}
+        assert len({b.y() for b in keys}) == 1
+        assert all(b.isVisible() and w.rect().contains(b.mapTo(w, b.rect().bottomRight())) for b in keys)
+
+    for size in [(1440, 900), (1080, 768), (853, 533), (760, 520)]:
+        w.resize(*size)
+        check_controls()
+        sources = [l.text() for l in w.findChildren(QLabel) if l.isVisible()
+                   and ("回放" in l.text() or "非实测" in l.text())]
+        assert sources == ["文件回放"]
+        w.work_scroll.ensureWidgetVisible(w.record_group_btn, 0, 8)
+        check_controls()
+        assert w.mode_label.isVisible() and all(t.isVisible() for t in w.reading_tables)
+    assert "非实测" in w._report_data_source()
+    w._clear_data()
+    w.set_simulation_mode(True)
+    w.serial_protocol = Mock(is_connected=True)
+    w._start_measurement()
+    check_controls()
+    assert w.stop_measure_btn.isEnabled() and w.estop_btn.isEnabled()
+    w._stop_measurement()
+    check_controls()

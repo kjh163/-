@@ -9,6 +9,7 @@ sentence-transformers>=2.2.0
 PyPDF2>=3.0.0
 jieba>=0.42
 openpyxl
+flask
 torch
 onnxruntime
 pyvisa>=1.11

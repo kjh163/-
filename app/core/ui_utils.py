@@ -3,7 +3,44 @@
 统一各弹窗按屏幕可用区域自适应大小，避免固定尺寸在小屏超出屏幕、在大屏过小。
 """
 
-from PyQt5.QtWidgets import QApplication
+from pathlib import Path
+
+from PyQt5.QtCore import Qt
+from PyQt5.QtGui import QIcon
+from PyQt5.QtWidgets import QApplication, QDialog, QPushButton, QTextEdit
+
+
+def app_icon():
+    return QIcon(str(Path(__file__).resolve().parents[1] / "packaging" / "acoustic.ico"))
+
+
+class FormDialog(QDialog):
+    """回车只激活有焦点的按钮，不让单行输入触发默认按钮。"""
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key_Return, Qt.Key_Enter):
+            button = self.focusWidget()
+            if isinstance(button, QPushButton) and not event.isAutoRepeat():
+                button.click()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+
+class NotesEdit(QTextEdit):
+    """中文输入法组合时，回车留给选词。"""
+
+    composing = False
+
+    def inputMethodEvent(self, event):
+        self.composing = bool(event.preeditString())
+        super().inputMethodEvent(event)
+
+    def keyPressEvent(self, event):
+        if self.composing and event.key() in (Qt.Key_Return, Qt.Key_Enter):
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
 
 def adaptive_size(min_w=640, min_h=480, max_w=None, max_h=None, frac=0.92):

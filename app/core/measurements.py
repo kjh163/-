@@ -70,6 +70,7 @@ def read_groups(path):
         rows = csv.reader(f)
         headers = [s.strip() for s in next(rows, [])]
         start = 1 if headers and headers[0] == '序号' else 0
+        source_col = headers.index("数据来源") if "数据来源" in headers else None
         peak_cols = [i for i, h in enumerate(headers) if h.startswith('极大值')][:4]
         for row in rows:
             if len(row) < start + 6:
@@ -80,7 +81,13 @@ def read_groups(path):
                 for c, i in enumerate(peak_cols):
                     if i < len(row) and row[i].strip():
                         peaks[c] = float(row[i])
-                groups.append(make_group(temp, freq, pts, peaks))
+                group = make_group(temp, freq, pts, peaks)
+                if source_col is not None and source_col < len(row):
+                    from .ai_context import _group_source_label
+                    label = _group_source_label({"source": row[source_col]})
+                    if label != "来源未知":
+                        group["source"] = label
+                groups.append(group)
             except ValueError:
                 continue
     return groups

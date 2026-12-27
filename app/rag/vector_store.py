@@ -87,7 +87,8 @@ class FAISSVectorStore:
         return removed_count
 
     def save(self, path: str):
-        faiss.write_index(self.index, f"{path}.faiss")
+        # Windows 的 FAISS 文件接口无法打开部分中文路径，保留原索引格式。
+        faiss.serialize_index(self.index).tofile(f"{path}.faiss")
         with open(f"{path}.pkl", 'wb') as f:
             pickle.dump({
                 'documents': self.documents,
@@ -95,7 +96,7 @@ class FAISSVectorStore:
             }, f)
 
     def load(self, path: str):
-        self.index = faiss.read_index(f"{path}.faiss")
+        self.index = faiss.deserialize_index(np.fromfile(f"{path}.faiss", dtype=np.uint8))
         with open(f"{path}.pkl", 'rb') as f:
             data = pickle.load(f)
             self.documents = data['documents']

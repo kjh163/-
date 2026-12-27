@@ -1,7 +1,7 @@
 """AI 实验助手（DeepSeek版）。
 
 设计要点：
-- 对话与实验状态解耦：每次提问前重新抓取主窗口快照，避免模型“脑补”读数；
+- 对话与实验状态解耦：本地核对使用完整记录，聊天只附阶段和学生主动发送的问答；
 - 计划与执行解耦：模型只输出白名单动作，必须经过校验和人工确认；
 - 所有请求/回复/计划/执行结果写入 data/ai_sessions/*.jsonl，便于论文复现；
 - 不依赖 openai SDK，使用标准库直连 DeepSeek 的 OpenAI 兼容接口。
@@ -24,7 +24,6 @@ from PyQt5.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDialog,
-    QDialogButtonBox,
     QDoubleSpinBox,
     QFrame,
     QGridLayout,
@@ -42,7 +41,8 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
-from .ai_context import build_context, format_context
+from .ui_utils import FormDialog
+from .ai_context import build_context, local_reading_report, review_lines, stage_brief
 from .measurements import make_group
 from .ai_logger import AISessionLogger
 from .ai_plan import (
@@ -65,13 +65,20 @@ SYSTEM_PROMPT = """你是“声速测量实验上位机”的 AI 实验助手，
 上位机绘制声压-距离曲线、拟合波长，并用 v=λf 与 v=331.3+0.606T 比较。
 
 你的任务：
-1. 基于“实验快照”解释现象、分析误差、给出下一步建议；
+1. 结合实验阶段与学生的问题，解释现象、分析误差、给出下一步建议；
 2. 学生要求操作设备时，生成安全、可执行的分步计划；
 3. 需要写实验报告时，给出结构化、可引用的分析文字。
 
 必须遵守：
-- 只使用快照中的真实读数；快照没有的数据就明确说“当前没有”，绝不编造。
+- 工作台不会上传读数和波形。只能使用学生在本轮问题里明确提供的数据，缺项时说明无法判断，绝不编造。
 - 先给结论，再给依据；中文回答，简洁分点，避免空话。
+- 必须区分实测声速、显示插值、拟合曲线和理论对照。不得建议修改原始数据或读数去贴近理论声速。
+- 趋势拟合、散点和相关系数只能使用原始实验点。不得把插值点、补点或平滑点说成实验点。相关系数只称 R，不称 R²。样本不足时不得编造拟合或 R。
+- 导入回放只能称回放声速且非实测；离线模拟只能称模拟声速且非实测。只有真实采集才能称实测声速或实验声速。
+- 必须区分当前设定温度/频率与记录条件温度/频率。没有记录快照时，记录条件写“未记录”，不得把当前设定写成实验条件。
+- 若记录频率缺失而结果按当前设定估算，必须明确说“按当前设定估算、非实测”。
+- 本地确定性诊断不是你的推理结论。你可以解释它，但不要把它说成模型已经做出的决定。
+- 若快照含不确定度、交叉验证离散度和质量原因，据此解释误差，不要空泛地说“注意误差”。
 - 不生成串口十六进制帧，不讨论底层寄存器；你只调用白名单动作。
 - 涉及电机运动/开始测量时，必须提醒学生确认现场安全、行程小于 500 mm。
 - 不要建议拆机、绕过限位、修改串口协议或关闭急停。
@@ -162,50 +169,125 @@ class DeepSeekWorker(QObject):
 class _ChatInput(QPlainTextEdit):
     submit = pyqtSignal()
 
-    def keyPressEvent(self, event) -> None:  # type: ignore[override]
-        if event.key() in (Qt.Key_Return, Qt.Key_Enter):
-            if event.modifiers() & Qt.ShiftModifier:
-                super().keyPressEvent(event)
-            else:
-                self.submit.emit()
-                event.accept()
-                return
-        super().keyPressEvent(event)
+    composing = False
+
+    def inputMethodEvent(self, event):
+        self.composing = bool(event.preeditString())
+        super().inputMethodEvent(event)
+
+    def keyPressEvent(self, event):
+        if event.key() not in (Qt.Key_Return, Qt.Key_Enter):
+            return super().keyPressEvent(event)
+        event.accept()
+        if self.composing or event.isAutoRepeat():
+            return
+        if event.modifiers() & Qt.ShiftModifier:
+            self.insertPlainText("\n")
+        elif not event.modifiers() & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier):
+            self.submit.emit()
 
 
 # ────────────────────────────────────────────────────────────────
 # 设置对话框
 # ────────────────────────────────────────────────────────────────
-class AISettingsDialog(QDialog):
+class AISettingsDialog(FormDialog):
     def __init__(self, config: DeepSeekConfig, parent: Optional[QWidget] = None):
         super().__init__(parent)
+        from PyQt5.QtWidgets import QScrollArea, QSizePolicy
+
         self.setWindowTitle("AI 设置 · DeepSeek")
-        self.setMinimumWidth(560)
+        self.setMinimumSize(480, 420)
+        screen = self.screen().availableGeometry() if self.screen() is not None else None
+        max_w = 560 if screen is None else max(480, screen.width() - 48)
+        max_h = 620 if screen is None else max(420, screen.height() - 80)
+        self.resize(min(560, max_w), min(620, max_h))
         self._config = config
         self._worker: Optional[DeepSeekWorker] = None
         self.result_config: Optional[DeepSeekConfig] = None
+        self.setStyleSheet(
+            """
+            QDialog {
+                background: #F5F7FB;
+                color: #162033;
+                font-family: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", sans-serif;
+                font-size: 13px;
+            }
+            QLabel { color: #162033; font-size: 13px; }
+            QLabel#settingsTitle { color: #162033; font-size: 20px; font-weight: 700; }
+            QLabel#fieldLabel { color: #162033; font-size: 13px; font-weight: 700; }
+            QLabel#settingsTip {
+                color: #243044; font-size: 13px;
+                background: #FFFFFF; border: 1px solid #D7DEE8; border-radius: 8px;
+                padding: 8px 10px;
+            }
+            QScrollArea#settingsScroll { background: transparent; border: none; }
+            QScrollArea#settingsScroll > QWidget > QWidget { background: transparent; }
+            QLabel#settingsLink { color: #245BDB; font-size: 13px; }
+            QLineEdit, QComboBox, QDoubleSpinBox {
+                background: #FFFFFF; color: #162033;
+                border: 1px solid #C5D0DE; border-radius: 6px;
+                padding: 8px 10px; font-size: 13px; min-height: 22px;
+            }
+            QLineEdit:focus, QComboBox:focus, QDoubleSpinBox:focus { border-color: #245BDB; }
+            QCheckBox { color: #162033; font-size: 13px; spacing: 6px; }
+            QPushButton#saveBtn {
+                background: #245BDB; color: #FFFFFF; border: none;
+                border-radius: 6px; padding: 8px 18px; font-size: 13px; font-weight: 700;
+                min-width: 88px; min-height: 34px;
+            }
+            QPushButton#saveBtn:hover { background: #1D4BB8; }
+            QPushButton#testBtn, QPushButton#cancelBtn {
+                background: #FFFFFF; color: #162033;
+                border: 1px solid #C5D0DE; border-radius: 6px;
+                padding: 8px 16px; font-size: 13px; min-height: 34px;
+            }
+            QPushButton#testBtn:hover, QPushButton#cancelBtn:hover {
+                border-color: #245BDB; color: #245BDB;
+            }
+            """
+        )
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(18, 16, 18, 14)
-        root.setSpacing(10)
+        root.setContentsMargins(20, 16, 20, 14)
+        root.setSpacing(8)
 
-        title = QLabel("接入 DeepSeek（OpenAI 兼容）")
-        title.setStyleSheet("font-size: 16px; font-weight: bold; color: #0E2036;")
-        root.addWidget(title)
+        scroll = QScrollArea()
+        scroll.setObjectName("settingsScroll")
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        body = QWidget()
+        form = QVBoxLayout(body)
+        form.setContentsMargins(0, 0, 4, 0)
+        form.setSpacing(6)
+
+        title = QLabel("AI 设置")
+        title.setObjectName("settingsTitle")
+        form.addWidget(title)
 
         tip = QLabel(
-            "API Key 只保存在本机 config/deepseek.json（已加入 .gitignore），不会写入日志。\n"
-            "也可以设置环境变量 DEEPSEEK_API_KEY，程序会优先读取环境变量。"
+            "API Key 只保存在本机 config/deepseek.json，不会写入日志。"
+            "若已设置环境变量 DEEPSEEK_API_KEY，程序会优先读取环境变量。\n"
+            "“测试连接”只向当前 Base URL 发送一条探测请求，不附带实验读数。"
+            "提问时发送实验阶段和最近八轮对话，不自动附带工作台读数。请勿输入隐私信息。"
         )
+        tip.setObjectName("settingsTip")
         tip.setWordWrap(True)
-        tip.setStyleSheet("color: #182E46; font-size: 13px;")
-        root.addWidget(tip)
+        tip.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+        tip.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Minimum)
+        tip_width = 560 - 40 - 28
+        tip_text = tip.fontMetrics().boundingRect(
+            0, 0, tip_width, 4000, Qt.TextWordWrap | Qt.AlignLeft, tip.text()
+        )
+        tip.setMinimumHeight(max(tip.heightForWidth(tip_width), tip_text.height()) + 28)
+        form.addWidget(tip)
 
-        form = QGridLayout()
-        form.setHorizontalSpacing(10)
-        form.setVerticalSpacing(8)
-
-        form.addWidget(QLabel("API Key"), 0, 0)
+        key_label = QLabel("API Key")
+        key_label.setObjectName("fieldLabel")
+        form.addWidget(key_label)
+        key_row = QHBoxLayout()
+        key_row.setSpacing(8)
         self.key_edit = QLineEdit()
         self.key_edit.setEchoMode(QLineEdit.Password)
         if config.source == "env":
@@ -213,21 +295,25 @@ class AISettingsDialog(QDialog):
         else:
             self.key_edit.setPlaceholderText("sk-...")
             self.key_edit.setText(config.api_key)
-        form.addWidget(self.key_edit, 0, 1)
-
+        key_row.addWidget(self.key_edit, 1)
         self.show_key = QCheckBox("显示")
         self.show_key.toggled.connect(
             lambda on: self.key_edit.setEchoMode(
                 QLineEdit.Normal if on else QLineEdit.Password
             )
         )
-        form.addWidget(self.show_key, 0, 2)
+        key_row.addWidget(self.show_key)
+        form.addLayout(key_row)
 
-        form.addWidget(QLabel("Base URL"), 1, 0)
+        url_label = QLabel("Base URL")
+        url_label.setObjectName("fieldLabel")
+        form.addWidget(url_label)
         self.base_edit = QLineEdit(config.base_url or DEFAULT_BASE_URL)
-        form.addWidget(self.base_edit, 1, 1, 1, 2)
+        form.addWidget(self.base_edit)
 
-        form.addWidget(QLabel("模型"), 2, 0)
+        model_label = QLabel("模型")
+        model_label.setObjectName("fieldLabel")
+        form.addWidget(model_label)
         self.model_combo = QComboBox()
         self.model_combo.setEditable(True)
         for model in SUPPORTED_MODELS:
@@ -235,39 +321,51 @@ class AISettingsDialog(QDialog):
         if config.model and self.model_combo.findText(config.model) < 0:
             self.model_combo.addItem(config.model)
         self.model_combo.setCurrentText(config.model or DEFAULT_MODEL)
-        form.addWidget(self.model_combo, 2, 1, 1, 2)
+        form.addWidget(self.model_combo)
 
-        form.addWidget(QLabel("超时(s)"), 3, 0)
+        timeout_label = QLabel("超时（秒）")
+        timeout_label.setObjectName("fieldLabel")
+        form.addWidget(timeout_label)
         self.timeout_spin = QDoubleSpinBox()
         self.timeout_spin.setRange(5, 300)
         self.timeout_spin.setValue(config.timeout)
         self.timeout_spin.setDecimals(0)
-        form.addWidget(self.timeout_spin, 3, 1)
-        root.addLayout(form)
+        form.addWidget(self.timeout_spin)
 
         link = QLabel(
-            '<a href="https://platform.deepseek.com/api_keys">打开 DeepSeek 开放平台获取 API Key</a>'
+            '<a href="https://platform.deepseek.com/api_keys" style="color:#245BDB;">'
+            "打开 DeepSeek 开放平台获取 API Key</a>"
         )
+        link.setObjectName("settingsLink")
         link.setOpenExternalLinks(True)
-        link.setStyleSheet("font-size: 13px;")
-        root.addWidget(link)
+        form.addWidget(link)
 
         self.test_btn = QPushButton("测试连接")
-        self.test_btn.setFixedHeight(30)
+        self.test_btn.setObjectName("testBtn")
         self.test_btn.clicked.connect(self._test)
-        root.addWidget(self.test_btn)
+        form.addWidget(self.test_btn)
 
         self.status = QLabel("")
         self.status.setWordWrap(True)
-        self.status.setStyleSheet("font-size: 13px; color: #182E46;")
-        root.addWidget(self.status)
+        self.status.setStyleSheet("font-size: 13px; color: #162033;")
+        form.addWidget(self.status)
+        form.addStretch()
 
-        buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
-        buttons.button(QDialogButtonBox.Save).setText("保存")
-        buttons.button(QDialogButtonBox.Cancel).setText("取消")
-        buttons.accepted.connect(self._save)
-        buttons.rejected.connect(self.reject)
-        root.addWidget(buttons)
+        scroll.setWidget(body)
+        root.addWidget(scroll, 1)
+
+        buttons = QHBoxLayout()
+        buttons.addStretch()
+        cancel_btn = QPushButton("取消")
+        cancel_btn.setObjectName("cancelBtn")
+        cancel_btn.clicked.connect(self.reject)
+        save_btn = QPushButton("保存")
+        save_btn.setObjectName("saveBtn")
+        save_btn.setAutoDefault(False)
+        save_btn.clicked.connect(self._save)
+        buttons.addWidget(cancel_btn)
+        buttons.addWidget(save_btn)
+        root.addLayout(buttons)
 
     def _current_config(self) -> DeepSeekConfig:
         key = self.key_edit.text().strip()
@@ -357,7 +455,7 @@ class AISettingsDialog(QDialog):
 # ────────────────────────────────────────────────────────────────
 # 首次使用：API Key 引导
 # ────────────────────────────────────────────────────────────────
-class APIKeyPromptDialog(QDialog):
+class APIKeyPromptDialog(FormDialog):
     """本地没有 Key 时，在第一次打开助手时引导填写。
 
     提供两条路径：
@@ -424,7 +522,6 @@ class APIKeyPromptDialog(QDialog):
         self.key_edit = QLineEdit()
         self.key_edit.setEchoMode(QLineEdit.Password)
         self.key_edit.setPlaceholderText("sk-...")
-        self.key_edit.returnPressed.connect(self._save)
         key_row.addWidget(self.key_edit, 1)
         root.addLayout(key_row)
 
@@ -459,7 +556,7 @@ class APIKeyPromptDialog(QDialog):
         buttons.addWidget(later)
         save = QPushButton("保存并继续")
         save.setObjectName("keyPrimary")
-        save.setDefault(True)
+        save.setAutoDefault(False)
         save.clicked.connect(self._save)
         buttons.addWidget(save)
         root.addLayout(buttons)
@@ -524,12 +621,12 @@ class APIKeyPromptDialog(QDialog):
 # ────────────────────────────────────────────────────────────────
 # 主助手窗口
 # ────────────────────────────────────────────────────────────────
-class AIAssistantDialog(QDialog):
+class AIAssistantDialog(FormDialog):
     def __init__(self, main_window: Any, parent: Optional[QWidget] = None):
         super().__init__(parent)
         self.main = main_window
-        self.setWindowTitle("AI 实验助手 · DeepSeek")
-        self.setMinimumSize(700, 560)
+        self.setWindowTitle("AI 实验助手")
+        self.setMinimumSize(640, 480)
         screen = self.screen().availableGeometry()
         self.resize(min(1060, screen.width() - 40), min(780, screen.height() - 50))
         self.setModal(False)
@@ -575,10 +672,10 @@ class AIAssistantDialog(QDialog):
         header = QFrame()
         header.setObjectName("aiHeader")
         hl = QHBoxLayout(header)
-        hl.setContentsMargins(20, 13, 20, 13)
-        hl.setSpacing(10)
+        hl.setContentsMargins(16, 8, 16, 8)
+        hl.setSpacing(8)
         logo = QLabel()
-        logo.setPixmap(QApplication.windowIcon().pixmap(36, 36))
+        logo.setPixmap(QApplication.windowIcon().pixmap(40, 40))
         hl.addWidget(logo)
         title = QLabel("AI 实验助手")
         title.setObjectName("aiTitle")
@@ -595,16 +692,32 @@ class AIAssistantDialog(QDialog):
         hl.addWidget(self.new_btn)
         root.addWidget(header)
 
+        stage_bar = QFrame()
+        stage_bar.setObjectName("aiStageBar")
+        stage_layout = QHBoxLayout(stage_bar)
+        stage_layout.setContentsMargins(16, 8, 16, 8)
+        stage_layout.setSpacing(8)
+        self.stage_labels = []
+        for name in ("实验前规划", "采集与校验", "测后复核", "报告审核"):
+            chip = QLabel(name)
+            chip.setObjectName("aiStage")
+            chip.setAlignment(Qt.AlignCenter)
+            stage_layout.addWidget(chip, 1)
+            self.stage_labels.append(chip)
+        root.addWidget(stage_bar)
+
         body = QHBoxLayout()
         root.addLayout(body, 1)
         side = QFrame()
         side.setObjectName("aiSide")
-        side.setFixedWidth(218)
+        side.setFixedWidth(224)
+        self.side = side
         sl = QVBoxLayout(side)
-        sl.setContentsMargins(17, 18, 17, 18)
-        sl.setSpacing(6)
+        self._side_layout = sl
+        sl.setContentsMargins(16, 12, 16, 12)
+        sl.setSpacing(8)
         bar = QHBoxLayout()
-        label = QLabel("实验概览")
+        label = QLabel("当前状态")
         label.setObjectName("sideTitle")
         bar.addWidget(label)
         self.context_label = QLabel()
@@ -612,13 +725,14 @@ class AIAssistantDialog(QDialog):
         bar.addWidget(self.context_label, 0, Qt.AlignRight)
         sl.addLayout(bar)
         values = QGridLayout()
-        values.setVerticalSpacing(9)
+        values.setVerticalSpacing(8)
         self.metrics = {}
-        for row, text in enumerate(("实测温度", "目标温度", "频率", "采样点", "极小 / 极大", "小车")):
+        for row, text in enumerate(("当前设定温度", "当前设定频率", "记录条件", "采样点", "极小 / 极大", "小车")):
             values.addWidget(QLabel(text), row, 0)
             value = QLabel("—")
             value.setObjectName("metric")
             value.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            value.setWordWrap(True)
             values.addWidget(value, row, 1)
             self.metrics[text] = value
         sl.addLayout(values)
@@ -626,48 +740,56 @@ class AIAssistantDialog(QDialog):
         self.local_btn.setObjectName("local")
         self.local_btn.clicked.connect(self._local_check)
         sl.addWidget(self.local_btn)
-        sl.addSpacing(9)
-        label = QLabel("常用提问")
+        label = self.prompt_title = QLabel("推荐提问")
         label.setObjectName("sideTitle")
         sl.addWidget(label)
         self.shortcuts = []
+        self._shortcut_prompts = {}
         for title, prompt in (
             ("分析这次波形", "结合当前曲线和极大、极小值，分析波形质量和异常点。"),
-            ("排查误差", "结合实测数据，列出主要误差来源和可验证的改进办法。"),
+            ("排查误差", "结合当前读数和来源，列出主要误差来源和可验证的改进办法。不要把回放或模拟写成实测。"),
             ("下一步怎么做", "根据当前实验进度，说明下一步怎么操作，还缺哪些数据。"),
-            ("写实验小结", "根据现有读数写一段实验小结，包含计算、误差及结论。"),
+            ("写实验小结", "根据现有读数写一段实验小结，包含计算、误差及结论，并标明数据来源和记录条件。"),
             ("拟定测量计划", "请根据当前设备状态拟定测量计划，包含停止步骤，等待我确认。"),
         ):
-            button = QPushButton(title + "     ›")
+            button = QPushButton(title)
             button.setObjectName("aiChip")
             button.setToolTip(prompt)
             button.clicked.connect(lambda _, p=prompt: self._quick_send(p))
             sl.addWidget(button)
             self.shortcuts.append(button)
+            self._shortcut_prompts[title] = button
         sl.addStretch()
         body.addWidget(side)
 
         pane = QVBoxLayout()
-        pane.setContentsMargins(18, 14, 18, 14)
-        pane.setSpacing(10)
+        pane.setContentsMargins(16, 12, 16, 12)
+        pane.setSpacing(8)
         body.addLayout(pane, 1)
-        self.setup_banner = QFrame()
-        self.setup_banner.setObjectName("aiBanner")
-        bl = QHBoxLayout(self.setup_banner)
-        bl.setContentsMargins(12, 8, 12, 8)
-        self.setup_label = QLabel("核对读数可离线使用。连接 DeepSeek 后可继续提问。")
-        self.setup_label.setWordWrap(True)
-        bl.addWidget(self.setup_label, 1)
-        go = QPushButton("连接 AI")
-        go.clicked.connect(self.maybe_prompt_api_key)
-        bl.addWidget(go)
-        pane.addWidget(self.setup_banner)
+        self.evidence_view = QTextBrowser()
+        self.evidence_view.setObjectName("aiEvidence")
+        self.evidence_view.setOpenLinks(False)
+        self.evidence_view.setMinimumHeight(120)
+        self.evidence_view.document().setDocumentMargin(12)
+        pane.addWidget(self.evidence_view, 2)
         self.chat_view = QTextBrowser()
         self.chat_view.setObjectName("aiChat")
         self.chat_view.setOpenLinks(False)
-        self.chat_view.document().setDocumentMargin(10)
+        self.chat_view.document().setDocumentMargin(8)
         self.chat_view.setMinimumHeight(68)
+        self.chat_view.hide()
         pane.addWidget(self.chat_view, 1)
+        self.status_line = QLabel("")
+        self.status_line.setObjectName("aiFooter")
+        self.status_line.setWordWrap(True)
+        self.status_line.hide()
+        self.shortcut_bar = QFrame()
+        self.shortcut_row = QHBoxLayout(self.shortcut_bar)
+        self.shortcut_row.setContentsMargins(0, 0, 0, 0)
+        self.shortcut_row.setSpacing(4)
+        self.shortcut_bar.hide()
+        self.shortcut_row.addWidget(self.status_line, 1)
+        pane.insertWidget(0, self.shortcut_bar)
 
         # 计划卡片
         self.plan_box = QGroupBox("AI 实验计划")
@@ -709,7 +831,7 @@ class AIAssistantDialog(QDialog):
         pl.addLayout(btn_row)
         pane.addWidget(self.plan_box)
         actions = QHBoxLayout()
-        self.footer_label = QLabel("发送前可修改问题，实验计划需另行确认。")
+        self.footer_label = QLabel("")
         self.footer_label.setWordWrap(True)
         self.footer_label.setObjectName("aiFooter")
         actions.addWidget(self.footer_label, 1)
@@ -723,23 +845,24 @@ class AIAssistantDialog(QDialog):
         actions.addWidget(self.copy_btn)
         pane.addLayout(actions)
 
-        editor = QFrame()
+        editor = self.editor = QFrame()
         editor.setObjectName("editor")
         il = QVBoxLayout(editor)
-        il.setContentsMargins(12, 8, 12, 9)
+        il.setContentsMargins(12, 8, 12, 8)
         il.setSpacing(4)
         self.input = _ChatInput()
         self.input.setPlaceholderText("例如，为什么相邻两个极小值之间是半个波长？")
-        self.input.setFixedHeight(54)
+        self.input.setFixedHeight(68)
         self.input.submit.connect(self._send)
         il.addWidget(self.input)
         bottom = QHBoxLayout()
-        hint = QLabel("Enter 发送    Shift + Enter 换行")
+        hint = QLabel("Enter 发送  ·  Shift + Enter 换行  ·  只附阶段及最近八轮对话")
         hint.setObjectName("aiFooter")
         bottom.addWidget(hint, 1)
         self.send_btn = QPushButton("发送")
         self.send_btn.setObjectName("aiSendBtn")
-        self.send_btn.setFixedSize(92, 34)
+        self.send_btn.setMinimumWidth(76)
+        self.send_btn.setFixedHeight(36)
         self.send_btn.clicked.connect(self._send_or_stop)
         bottom.addWidget(self.send_btn)
         il.addLayout(bottom)
@@ -747,47 +870,56 @@ class AIAssistantDialog(QDialog):
 
     def _apply_style(self):
         self.setStyleSheet("""
-            QDialog { background: white; }
-            QLabel { color: #19334C; font: 14px 'Microsoft YaHei'; }
-            QFrame#aiHeader { background: #152E49; border: none; }
-            QFrame#aiSide { background: #F1F5FA; border-right: 1px solid #DBE4EF; }
-            QLabel#aiTitle { font-size: 19px; font-weight: bold; color: white; }
-            QLabel#aiBadge { color: #E2F0FF; font-size: 13px; padding-left: 6px; }
-            QLabel#sideTitle { color: #0B223B; font-size: 16px; font-weight: bold; }
-            QLabel#aiState { font-size: 13px; color: #165681; }
-            QLabel#metric { font-weight: bold; color: #0F2B46; }
-            QLabel#aiFooter { color: #354F69; font-size: 13px; }
-            QPushButton { border: 1px solid #CCD9E8; border-radius: 7px; color: #163A61;
-                          background: white; font-size: 14px; padding: 5px 11px; }
-            QPushButton:hover { background: #E5F0FC; border-color: #97B3D2; }
-            QFrame#aiHeader QPushButton { background: #233F5D; color: white; border-color: #45617D; }
-            QFrame#aiHeader QPushButton:hover { background: #38597A; }
-            QPushButton#aiChip { text-align: left; border-color: #E0E8F1; padding: 6px 12px; }
-            QPushButton#local { background: #DEEBFA; border-color: #C6DBF1; font-weight: bold; }
-            QPushButton#local:hover { background: #CDE2F8; }
+            QDialog { background: #F3EFE6; font-family: "Microsoft YaHei UI", "Microsoft YaHei", sans-serif; }
+            QLabel { color: #29241D; font: 13px 'Microsoft YaHei UI'; }
+            QFrame#aiHeader { background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #20262B,stop:1 #1D3234); border:none; }
+            QFrame#aiStageBar, QFrame#aiSide { background:#FFFCF6; border:none; }
+            QLabel#aiStage { color:#50483F; border:none; border-radius:6px; padding:4px 8px; }
+            QLabel#aiStage[current="true"] { color:#0F3F3C; background:#D7EBE8; }
+            QLabel#aiTitle { font-size:17px; font-weight:600; color:#F4F1EA; }
+            QLabel#aiBadge { color:#D7E4E2; font-size:13px; padding-left:4px; }
+            QLabel#sideTitle { color:#29241D; font-size:15px; font-weight:600; }
+            QLabel#aiState { font-size:13px; color:#0F665F; }
+            QLabel#metric { font:600 13px 'Consolas', 'Microsoft YaHei'; color:#29241D; }
+            QLabel#aiFooter { color:#50483F; font-size:13px; }
+            QPushButton { border:1px solid #D8CEC0; border-radius:6px; color:#29241D;
+                          background:#FFFCF6; font-size:13px; padding:4px 12px; min-height:22px; }
+            QPushButton:hover, QPushButton:focus { background: #F3EFE6; border-color: #0F766E; }
+            QFrame#aiHeader QPushButton { background: #2A3336; color: #F4F1EA; border-color: #3C474A; }
+            QFrame#aiHeader QPushButton:hover { background:#3D5053; }
+            QFrame#aiHeader QPushButton:focus { border-color:#83E8D6; }
+            QPushButton:pressed { background:#C9E6DC; }
+            QPushButton#aiChip { text-align: left; padding: 5px 8px; }
+            QPushButton#aiChip[relevant="true"] { border-color: #0F766E; background: #E5F2F0; font-weight: 700; }
+            QPushButton#local { background: #E5F2F0; border-color: #0F766E; font-weight: bold; color: #0F3F3C; }
+            QPushButton#local:hover, QPushButton#local:focus { background:#CFE8E1; border-color:#104C46; }
             QPushButton#aiSendBtn, QPushButton#aiPrimarySmall {
-                background: #1B538C; color: white; border: none; font-weight: bold; }
-            QPushButton#aiSendBtn:hover, QPushButton#aiPrimarySmall:hover { background: #123E6F; }
-            QPushButton:disabled, QPushButton#aiSendBtn:disabled {
-                background: #E7EDF4; color: #51657C; border-color: #E3EAF2; }
-            QFrame#aiBanner { background: #ECF4FF; border-radius: 9px; }
-            QTextBrowser#aiChat { background: white; border: none;
-                                 font: 15px 'Microsoft YaHei'; color: #102941; }
-            QFrame#editor { border: 1px solid #A8BFD8; background: #F8FBFF; border-radius: 12px; }
+                background: #0F766E; color: white; border: none; font-weight: bold; }
+            QPushButton#aiSendBtn { min-height: 26px; }
+            QPushButton#aiSendBtn:hover, QPushButton#aiPrimarySmall:hover { background: #0C5F59; }
+            QPushButton:disabled, QPushButton#local:disabled, QPushButton#aiSendBtn:disabled {
+                background: #E7E1D6; color: #534B41; border-color: #DED4C3; }
+            QTextBrowser#aiEvidence, QTextBrowser#aiChat { background:#FFFCF6; border:none; border-radius:12px;
+                                 font: 15px 'Microsoft YaHei'; color: #29241D; }
+            QFrame#editor { border: 1px solid #92BDB5; background: #FFFFFF; border-radius: 8px; }
             QPlainTextEdit { background: transparent; border: none;
-                             color: #102941; font: 15px 'Microsoft YaHei'; padding: 2px; }
-            QGroupBox#aiPlanBox { background: #F4F8FC; border: 1px solid #C9DBEF;
-                border-radius: 9px; margin-top: 10px; padding-top: 9px; font-size: 14px; }
-            QGroupBox#aiPlanBox::title { subcontrol-origin: margin; left: 12px; color: #19466F; }
-            QTableWidget { border: 1px solid #D6E1ED; background: white;
-                           gridline-color: #DBE6F0; font-size: 13px; color: #102941; }
+                             color: #29241D; font: 14px 'Microsoft YaHei'; padding: 2px; }
+            QGroupBox#aiPlanBox { background: #FFFCF6; border: 1px solid #DED4C3;
+                border-radius: 8px; margin-top: 10px; padding-top: 9px; font-size: 13px; }
+            QGroupBox#aiPlanBox::title { subcontrol-origin: margin; left: 12px; color: #0F3F3C; }
+            QTableWidget { border: 1px solid #DED4C3; background: #FFFCF6;
+                           gridline-color: #EFE6D8; font-size: 13px; color: #29241D; }
         """)
 
     # ── 状态与上下文 ────────────────────────────────────────────
     def _refresh_config_state(self) -> None:
         configured = self.config.configured
-        self.setup_banner.setVisible(not configured and not self._plan)
+        self.editor.setVisible(configured or bool(self.input.toPlainText()))
+        self.new_btn.setVisible(configured)
+        self.prompt_title.setVisible(configured)
+        self._render_workbench(self._context)
         if configured:
+            self.footer_label.setText("工作台记录仅在本机核对。请勿在对话中输入隐私信息。")
             src = {"env": "环境变量", "file": "本地配置", "legacy_file": "本地 Key 文件"}.get(
                 self.config.source, "配置"
             )
@@ -796,10 +928,12 @@ class AIAssistantDialog(QDialog):
                 f"{src}：{mask_key(self.config.api_key)}\n{self.config.base_url}"
             )
         else:
-            self.status_badge.setText("● 未配置")
-            self.status_badge.setToolTip("请点击“AI 设置”填写 DeepSeek API Key")
-        self.send_btn.setText("发送" if configured else "配置 AI")
-        self.send_btn.setEnabled(True)
+            self.status_badge.setText("本机分析 · 离线可用")
+            self.status_badge.setToolTip("请点击右上角「AI 设置」填写 DeepSeek API Key")
+        if not self._busy:
+            self.send_btn.setText("发送" if configured else "未配置")
+            self.send_btn.setEnabled(configured)
+
 
     def maybe_prompt_api_key(self) -> bool:
         """首次使用且没有 Key 时弹窗；返回是否刚刚保存了 Key。"""
@@ -827,6 +961,16 @@ class AIAssistantDialog(QDialog):
         self._ensure_logger()
         self._refresh_context()
 
+    def prefill_question(self, prompt: str) -> None:
+        """只预填复核问题，不发送、不联网、不改原始数据。"""
+        text = (prompt or "").strip()
+        if not text or getattr(self, "_busy", False):
+            return
+        self.editor.show()
+        self.input.setPlainText(text)
+        self.input.moveCursor(QTextCursor.End)
+        self.input.setFocus()
+
     def _ensure_logger(self) -> None:
         if self.logger is not None:
             return
@@ -847,59 +991,149 @@ class AIAssistantDialog(QDialog):
 
     def _refresh_context(self):
         self._context = c = build_context(self.main)
-        self.context_label.setText("采集中" if c["measuring"] else "回放中" if c["replaying"] else "待机")
+        self.context_label.setText("采集中" if c["measuring"] else "回放中" if c["replaying"] else
+                                   "已记录" if c["reading_rows"] or c["data_groups"] else "待机")
+        low, high = c.get("live_counts", (len(c["min_points_mm"]), len(c["max_points_mm"])))
         values = [
-            "—" if c["temperature_current_c"] is None else f"{c['temperature_current_c']:g} ℃",
-            f"{c['temperature_target_c']} ℃", f"{c['frequency_khz']} kHz",
-            str(c["point_count"]), f"{len(c['min_points_mm'])} / {len(c['max_points_mm'])}",
+            "未记录" if c.get("setting_temperature_c") is None else f"{c['setting_temperature_c']:g} ℃",
+            "未记录" if c.get("setting_frequency_khz") is None else f"{c['setting_frequency_khz']:g} kHz",
+            c.get("recorded_condition_text") or "未记录 · 未记录",
+            str(c["point_count"]), f"{low} / {high}",
             "已连接" if c["cart_confirmed"] else "等待数据" if c["serial_connected"] else "未连接",
         ]
         for label, value in zip(self.metrics.values(), values):
             label.setText(value)
+        self._render_workbench(c)
 
     def _welcome(self):
         self.chat_view.setHtml(
-            '<p style="font-size:24px;color:#112C4B;margin-top:22px;"><b>从哪一步开始？</b></p>'
-            '<p style="font-size:15px;color:#284869;">先核对读数，或从左侧挑一个问题，修改后发送。</p>'
-            '<p style="margin-top:26px;color:#145B91;"><b>01　检查峰谷</b></p>'
-            '<p>对照曲线和表格，检查读数是否缺失、位置是否按顺序排列。</p>'
-            '<p style="margin-top:16px;color:#145B91;"><b>02　复核声速</b></p>'
-            '<p>用相邻极小值的平均间距求波长，再与当前温度下的理论声速比较。</p>'
-            '<p style="margin-top:16px;color:#145B91;"><b>03　分析误差</b></p>'
-            '<p>提问时会附上当时的读数和曲线抽样。设备操作需单独确认。</p>'
+            '<p style="color:#756C5F;">本地诊断已显示在上方。模型解释需手动发送，且不会自动执行设备动作。</p>'
         )
         self._showing_welcome = True
+        self.chat_view.hide()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._arrange_narrow(self.width() < 860)
+
+    def _arrange_narrow(self, narrow):
+        if not hasattr(self, "side"):
+            return
+        if getattr(self, "_narrow", None) is narrow:
+            return
+        first = not hasattr(self, "_narrow")
+        self._narrow = narrow
+        self.side.setVisible(not narrow)
+        self.status_line.setVisible(narrow)
+        self.shortcut_bar.setVisible(narrow)
+        if first and not narrow:
+            return
+        if narrow:
+            self.status_line.setText(self.context_label.text() + " · " + " · ".join(
+                f"{name} {label.text()}" for name, label in self.metrics.items()
+            ))
+            self.shortcut_row.addWidget(self.local_btn)
+            for button in self.shortcuts:
+                self.shortcut_row.addWidget(button)
+        else:
+            self._side_layout.insertWidget(self._side_layout.indexOf(self.prompt_title), self.local_btn)
+            for button in self.shortcuts:
+                self._side_layout.insertWidget(self._side_layout.count() - 1, button)
+
+    def _render_workbench(self, context):
+        brief = stage_brief(context)
+        diagnosis = context.get("diagnosis") or {}
+        stage = brief.get("stage") or "实验前规划"
+        for chip in getattr(self, "stage_labels", []):
+            current = chip.text() == stage
+            if chip.property("current") == current:
+                continue
+            chip.setProperty("current", current)
+            chip.style().unpolish(chip)
+            chip.style().polish(chip)
+        relevant = {
+            "实验前规划": ("下一步怎么做", "拟定测量计划"),
+            "采集与校验": ("分析这次波形", "下一步怎么做"),
+            "测后复核": ("排查误差", "分析这次波形"),
+            "报告审核": ("写实验小结", "排查误差"),
+        }.get(stage, ())
+        for title, button in self._shortcut_prompts.items():
+            button.setVisible(self.config.configured and title in relevant)
+        self.local_btn.setEnabled(not self._busy and bool(context.get("reading_rows")) and
+                                  not context["replaying"] and not context["measuring"])
+        text = review_lines(context)
+        if context["measuring"] or context["replaying"]:
+            text = []
+        elif not context["point_count"] and not context["reading_rows"] and context["data_groups"]:
+            text = [f"第 {i} 组　{g['source']}　{g['temp_c']} ℃　{g['freq_khz']} kHz　{g['v_exp_mps']} m/s"
+                    for i, g in enumerate(context["data_groups"], context["group_count"] - len(context["data_groups"]) + 1)]
+        elif not context["point_count"] and not context["reading_rows"]:
+            text = ["实验准备"]
+        advice = context.get("advice", [])
+        text.extend(item for item in advice if not item.startswith("报告建议"))
+        lines = ["<p style='color:#0B574F;margin:0 0 8px'><b>下一步</b>　"
+                 + html.escape(brief["next_step"]) + "</p>"]
+        if context["point_count"] or context["reading_rows"]:
+            lines.append("<p style='color:#524B42;font-size:13px;margin:0 0 8px'>"
+                         + html.escape(context["source_note"] + "　·　记录条件 " + context["recorded_condition_text"]) + "</p>")
+        for item in advice:
+            if item.startswith("报告建议"):
+                lines.append("<p style='color:#344D49;margin:4px 0 8px'>" + html.escape(item) + "</p>")
+        if context["trace"]:
+            lines.append(f"<p style='margin:8px 0 4px'><b>第 {context['waveform_row']} 次 · 波谷与极小值表</b></p>")
+            lines.append("<table width='98%' cellpadding='2' cellspacing='0' style='font-size:13px'>")
+            for row in [("采样序号", "波谷 / mm", "声压 / dB", "表中 / mm"), *context["trace"]]:
+                lines.append("<tr>" + "".join(
+                    "<td align='{}' style='{}'>{}</td>".format(
+                        "right" if col else "left", "font-family:Consolas" if row[0].startswith("#") else "color:#524B42",
+                        html.escape(cell)) for col, cell in enumerate(row)) + "</tr>")
+            lines.append("</table>")
+        for item in text:
+            if item.startswith(("第 ", "波形分析", "实验准备")):
+                lines.append("<p style='color:#0F514B;font-size:15px;margin:12px 0 4px'><b>"
+                             + html.escape(item) + "</b></p>")
+            else:
+                lines.append("<p style='margin:0 0 4px'>" + html.escape(item) + "</p>")
+        if not self.config.configured and not getattr(self, "_local_text", ""):
+            self.footer_label.setText("按序号核对本次采样。点击「核对读数」可查看全部记录。" if context["trace"] else
+                                      "本机只分析已有数据。设备操作须在工作台手动确认。")
+        if getattr(self, "_local_text", ""):
+            latest = local_reading_report(context)
+            if latest != self._local_text:
+                if self._last_reply == self._local_text:
+                    self._last_reply = ""
+                    self.copy_btn.setEnabled(False)
+                self._local_text = ""
+                self.footer_label.setText("读数已变化，请重新核对。")
+            else:
+                lines = ["<p><b>逐行核对</b></p>", self._md_to_html(latest)]
+        self.local_btn.setText("返回本次" if getattr(self, "_local_text", "") else "核对读数")
+        content = "".join(lines)
+        if content != getattr(self, "_evidence_html", None):
+            self._evidence_html = content
+            scroll = self.evidence_view.verticalScrollBar()
+            pos = scroll.value() if getattr(self, "_evidence_stage", None) == stage else 0
+            self.evidence_view.setHtml(content)
+            self._evidence_stage = stage
+            scroll.setValue(pos)
+        self.status_line.setText(diagnosis["evidence"])
+        if not self.input.toPlainText().strip() and brief.get("prompt"):
+            self.input.setPlaceholderText(brief.get("prompt"))
 
     def _local_check(self):
         self._refresh_context()
-        c = self._context
-        rows = c["reading_rows"]
-        lines = []
-        if not rows:
-            lines.append("当前还没有读数。请完成一次测量，或在主窗口导入波形并点击「显示全部」。")
-        for row in rows:
-            lows, highs = row["min_mm"], row["max_mm"]
-            heading = f"**第 {row['row']} 次　{row['temp_c']:g} ℃ · {row['freq_khz']:g} kHz**"
-            if None in lows:
-                lines.append(heading + f"\n还缺 {lows.count(None)} 个极小值，暂不计算声速。")
-                continue
-            try:
-                result = make_group(row["temp_c"], row["freq_khz"], lows, highs)
-            except ValueError as error:
-                lines.append(heading + "\n" + str(error))
-                continue
-            peaks = [x for x in highs if x is not None]
-            note = f"极大值已记录 {len(peaks)} / 4 个。"
-            if any(a >= b for a, b in zip(peaks, peaks[1:])):
-                note = "极大值位置未依次递增，请对照波形复核。"
-            lines.append(
-                f"{heading}\n平均间距 {result['half_wl']:.2f} mm　波长 {result['wavelength']:.2f} mm\n"
-                f"实验声速 **{result['v_exp']:.2f} m/s**　理论值 {result['v_theory']:.2f} m/s　"
-                f"相对误差 {result['error']:.2f}%\n{note}"
-            )
-        if rows:
-            lines.append("计算依据　波长 = 2 × (第 4 个极小值位置 − 第 1 个位置) ÷ 3。极大值单独记录。")
-        self._append("local", "\n\n".join(lines))
+        text = local_reading_report(self._context)
+        if getattr(self, "_local_text", "") == text:
+            self._local_text = ""
+            self._last_reply = ""
+            self.copy_btn.setEnabled(False)
+            self._render_workbench(self._context)
+            self.footer_label.setText("已返回本次波形的核对依据。")
+            return
+        self._local_text = text
+        self._append("local", text)
+        self._render_workbench(self._context)
+        self.evidence_view.verticalScrollBar().setValue(0)
         self.footer_label.setText("已在本机核对读数，未发送到网络。")
 
     def _copy_reply(self):
@@ -915,6 +1149,8 @@ class AIAssistantDialog(QDialog):
         self.copy_btn.setEnabled(False)
         self.retry_btn.hide()
         self.input.clear()
+        self._local_text = ""
+        self._refresh_context()
         self._welcome()
         self.footer_label.setText("已开始新对话。")
         if self.logger:
@@ -954,6 +1190,8 @@ class AIAssistantDialog(QDialog):
         return text
 
     def _append(self, role, text):
+        if role != "local":
+            self.chat_view.show()
         if self._showing_welcome:
             self.chat_view.clear()
             self._showing_welcome = False
@@ -981,6 +1219,7 @@ class AIAssistantDialog(QDialog):
         self._stream_text += delta
         # 不向对话框逐字输出计划指令，完整响应校验后单独展示。
         visible = self._stream_text.split("[PLAN_JSON]", 1)[0].split("```json", 1)[0]
+        self.chat_view.show()
         if self._stream_start is None:
             self._stream_start = self.chat_view.document().characterCount() - 1
             self.footer_label.setText("正在生成回答…")
@@ -1066,7 +1305,8 @@ class AIAssistantDialog(QDialog):
         self._worker.start()
 
     def _build_messages(self) -> List[Dict[str, str]]:
-        context_text = format_context(self._context) if self._context else "【实验快照】不可用。"
+        # 不传本机读数、条件、波形、下一步建议或设备标识。
+        context_text = "当前实验阶段：" + self._context["diagnosis"]["stage"]
         messages: List[Dict[str, str]] = [
             {"role": "system", "content": SYSTEM_PROMPT + "\n\n" + context_text}
         ]
@@ -1080,10 +1320,17 @@ class AIAssistantDialog(QDialog):
 
     def _set_busy(self, busy, status=""):
         self._busy = busy
-        self.send_btn.setText("停止生成" if busy else "发送")
+        if busy:
+            self.send_btn.setText("停止生成")
+            self.send_btn.setEnabled(True)
+        else:
+            configured = self.config.configured
+            self.send_btn.setText("发送" if configured else "未配置")
+            self.send_btn.setEnabled(configured)
         self.settings_btn.setEnabled(not busy)
         self.new_btn.setEnabled(not busy)
-        self.local_btn.setEnabled(not busy)
+        self.local_btn.setEnabled(not busy and bool(self._context.get("reading_rows")) and
+                                  not self._context["replaying"] and not self._context["measuring"])
         for button in self.shortcuts:
             button.setEnabled(not busy)
         self.footer_label.setText(status)
@@ -1166,7 +1413,6 @@ class AIAssistantDialog(QDialog):
                     item.setTextAlignment(Qt.AlignCenter)
                 self.plan_table.setItem(r, c, item)
             self.plan_table.setItem(r, 4, QTableWidgetItem("待执行"))
-        self.setup_banner.hide()
         self.plan_box.setVisible(True)
         self.exec_btn.setEnabled(True)
         if self.logger:
@@ -1184,7 +1430,6 @@ class AIAssistantDialog(QDialog):
         self._plan = None
         self._raw_plan = ""
         self.plan_box.setVisible(False)
-        self.setup_banner.setVisible(not self.config.configured)
         self.plan_table.setRowCount(0)
 
     def _execute_plan(self) -> None:
@@ -1269,7 +1514,7 @@ class AIAssistantDialog(QDialog):
         self.footer_label.setText(summary)
         self.exec_btn.setEnabled(False)
         self.cancel_plan_btn.setText("收起计划")
-        self.send_btn.setEnabled(True)
+        self.send_btn.setEnabled(self.config.configured)
         self.new_btn.setEnabled(True)
         self._executor.deleteLater()
         self._executor = None
